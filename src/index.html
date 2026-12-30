@@ -12,7 +12,7 @@ h1{font-size:32px;letter-spacing:-1.6px}
 h2{font-size:22px;letter-spacing:-.6px}
 header{margin-bottom:38px}
 small,p{color:#506188}
-button,input,textarea,a{font:inherit;color:inherit}
+button,input,textarea,a,select{font:inherit;color:inherit}
 button,a{display:inline-block;text-decoration:none;cursor:pointer;background:#e5edff;padding:9px 15px;border:0;border-radius:9px;font-weight:600}
 button:hover,a:hover{filter:brightness(.94)}
 button:disabled{opacity:.6}
@@ -25,6 +25,11 @@ form p{margin-top:10px}
 dialog{max-width:min(94vw,390px);border:0;color:inherit;border-radius:16px;text-align:center;padding:24px}
 dialog::backdrop{background:#16296288}
 dialog img{width:100%;display:block}
+#preview{width:min(92vw,760px);max-width:none;overflow-wrap:anywhere}
+#preview img{max-height:60vh;object-fit:contain}
+#preview pre{max-height:55vh;overflow:auto;text-align:left;white-space:pre-wrap}
+#preview-close{margin-top:14px}
+#kind{background:white;border:1px solid #b7c9eb;padding:12px;border-radius:10px}
 nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:20px}
 nav button{font-size:14px;padding:8px 11px}
 #browser{margin-right:auto}
@@ -67,11 +72,17 @@ progress{width:100%;accent-color:#214dce}
 <button id="pair">Pair a device</button>
 <button id="logout">Sign out</button>
 </nav>
-<dialog aria-labelledby="pair-title">
+<dialog id="pair-dialog" aria-labelledby="pair-title">
 <h2 id="pair-title">Scan to join</h2>
 <p>Keep this code private. It works once for two minutes. Verify the certificate against the host window.</p>
 <img alt="One-time pairing QR code">
 <button id="close">Close</button>
+</dialog>
+<dialog id="preview" aria-labelledby="preview-title">
+<h2 id="preview-title"></h2>
+<p id="preview-message" role="status"></p>
+<div id="preview-content"></div>
+<button id="preview-close" autofocus>Close</button>
 </dialog>
 <div class="row" style="margin-bottom:14px">
 <button id="chooseFolder">Send folder as ZIP</button>
@@ -99,6 +110,12 @@ Drop files here<small>or click to choose files</small></button>
 <button id="paste">Paste clipboard</button> <button id="send" class="primary">Send text</button></div>
 </section>
 <div class="row"><h2>Shared inbox</h2>
+<select id="kind" aria-label="Filter shared items">
+<option value="all">All items</option>
+<option value="files">All files</option>
+<option value="images">Images</option>
+<option value="text">Text notes</option>
+</select>
 <input type="search" aria-label="Search filenames and text previews" placeholder="Search filenames and previews">
 </div>
 <p id="empty">Files and text from either computer will appear here.</p>
@@ -107,10 +124,13 @@ Drop files here<small>or click to choose files</small></button>
 <script>
 const $=s=>document.querySelector(s)
 const form=$('form'),main=$('main'),msg=$('#msg'),state=$('#state'),drop=$('#drop'),files=$('#files'),note=$('textarea')
-const search=$('[type=search]'),progress=$('progress')
+const search=$('[type=search]'),progress=$('progress'),kind=$('#kind')
 let version='',loading=false,known=null,alerts=false,generation=0
-const sent=new Set()
-function signedOut(){
+const sent=new Set(),uploadIds=new Map()
+let draft=''
+function signedOut(discard=false){
+ if(discard){draft='';uploadIds.clear()}
+ else if(!main.hidden)draft=note.value
  generation++
  version=''
  known=null
@@ -123,6 +143,8 @@ function signedOut(){
  $('#items').replaceChildren()
  $('#browser').textContent=''
  if(dialog.open)dialog.close()
+ if(preview.open)preview.close()
+ kind.value='all'
  note.value=search.value=''
  setAlerts(false)
 }
@@ -158,29 +180,31 @@ $('#remember').onclick=async()=>{
 }
 $('#logout').onclick=async()=>{
  if(note.value&&!confirm('Discard this draft and sign out?'))return
- try{await request('/api/logout','POST');signedOut();msg.textContent=''}catch(e){showError(e)}
+ try{await request('/api/logout','POST');signedOut(true);msg.textContent=''}catch(e){showError(e)}
 }
 function filter(){
  const query=search.value.trim().toLowerCase()
  const rows=$('#items').children
  let found=false
  for(const row of rows){
-  row.hidden=!row.querySelector('.data').firstChild.textContent.toLowerCase().includes(query)
+  const matches=kind.value==='all'||row.dataset.kind===kind.value||(kind.value==='files'&&row.dataset.kind==='images')
+  row.hidden=!matches||!row.querySelector('.data').firstChild.textContent.toLowerCase().includes(query)
   if(!row.hidden)found=true
  }
  $('#empty').hidden=found
- $('#empty').textContent=rows.length?'No matches. Try another search.':'Files and text from any connected device will appear here.'
+ $('#empty').textContent=rows.length?'No matches. Try another search or filter.':'Files and text from any connected device will appear here.'
 }
 search.oninput=filter
+kind.onchange=filter
 function showError(e){msg.className='error';msg.textContent=e.message}
-async function request(url,method='GET',body,code='1'){
+async function request(url,method='GET',body,code='1',signal){
  const headers={'X-Share':code}
  if(url==='/api'&&method==='GET'&&version)headers['X-Inbox-Version']=version
  let res
- try{res=await fetch(url,{method,body,headers})}
+ try{res=await fetch(url,{method,body,headers,signal})}
  catch{throw Error('Connection lost. Reconnect and try again.')}
  if(res.status===401){
-  signedOut()
+  signedOut(url==='/api/logout')
   if(url==='/login')throw Error('Check the access code and try again.')
   throw Error('Connect to view the inbox.')
  }
@@ -246,12 +270,13 @@ async function transfer(file,label){
   progress.value+=block.length
  }
  const key='homedrop-upload-'+await hash(new TextEncoder().encode(JSON.stringify([file.name,file.size,hashes])))
- let id=crypto.randomUUID()
+ let id=uploadIds.get(key)||crypto.randomUUID()
  try{
   const saved=JSON.parse(localStorage.getItem(key))
   if(saved&&Date.now()-saved.time<86400000)id=saved.id
   localStorage.setItem(key,JSON.stringify({id,time:Date.now()}))
  }catch{}
+ uploadIds.set(key,id)
  const url='/api/transfer?'+new URLSearchParams({id,name:file.name,total:file.size})
  const [offset,complete]=await (await request(url)).json()
  if(!complete){
@@ -274,6 +299,7 @@ async function transfer(file,label){
   if(offset===file.size)await request(url+'&offset='+offset,'POST',new Uint8Array())
  }
  try{localStorage.removeItem(key)}catch{}
+ uploadIds.delete(key)
  return id
 }
 function element(tag,text){
@@ -281,13 +307,58 @@ function element(tag,text){
  el.textContent=text
  return el
 }
+const preview=$('#preview'),previewContent=$('#preview-content'),previewMessage=$('#preview-message')
+let previewRequest,previewUrl
+$('#preview-close').onclick=()=>preview.close()
+preview.onclose=()=>{
+ previewRequest.abort()
+ if(previewUrl)URL.revokeObjectURL(previewUrl)
+ previewUrl=null
+ previewContent.replaceChildren()
+ $('#preview-title').textContent=previewMessage.textContent=''
+ if(!main.hidden&&document.activeElement===document.body)search.focus()
+}
+async function showPreview(url,name,size,image){
+ previewRequest=new AbortController()
+ const {signal}=previewRequest
+ $('#preview-title').textContent=name
+ previewMessage.textContent='Loading preview…'
+ preview.showModal()
+ try{
+  const response=await request(url,'GET',null,'1',signal)
+  if(response.headers.get('Content-Length')!==String(size))throw Error()
+  const bytes=new Uint8Array(await response.arrayBuffer())
+  if(signal.aborted)return
+  if(image){
+   const png=/\.png$/i.test(name)
+   const signature=png?[137,80,78,71,13,10,26,10]:[255,216,255]
+   if(!signature.every((v,i)=>bytes[i]===v))throw Error()
+   const img=new Image()
+   img.alt=name
+   previewUrl=URL.createObjectURL(new Blob([bytes],{type:png?'image/png':'image/jpeg'}))
+   img.src=previewUrl
+   await img.decode()
+   if(signal.aborted)return
+   previewContent.append(img)
+  }else{
+   const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+   if(text.includes('\0'))throw Error()
+   previewContent.append(element('pre',text))
+  }
+  previewMessage.textContent=size?'':'This file is empty.'
+ }catch{
+  if(!signal.aborted)previewMessage.textContent='Preview unavailable. Close this window and try downloading the file.'
+ }
+}
 function row(item){
  const url='/api/item?id='+encodeURIComponent(item.id)
  const isText=item.preview!==null
  const article=element('article',''),data=element('div','')
  data.className='data'
  const content=element(isText?'div':'strong',isText?item.preview:item.id.slice(39))
- data.append(content,element('small',new Date(item.time).toLocaleString()+'  •  '+item.size.toLocaleString()+' bytes'))
+ const image=!isText&&/\.(png|jpe?g)$/i.test(content.textContent)
+ article.dataset.kind=isText?'text':image?'images':'files'
+ data.append(content,element('small',new Date(item.time).toLocaleString()+'  •  '+sizeLabel(item.size)))
  article.append(data)
  if(isText){
   const copy=element('button','Copy text')
@@ -322,6 +393,14 @@ function row(item){
   }
   article.append(copy)
  }else{
+  const name=content.textContent
+  if(image?item.size<=5*1024**2:/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024){
+   const button=element('button','Preview')
+   button.className='preview'
+   button.setAttribute('aria-haspopup','dialog')
+   button.onclick=()=>showPreview(url,name,item.size,image)
+   article.append(button)
+  }
   const link=element('a','Download')
   link.href=url
   link.download=item.id.slice(39)
@@ -357,6 +436,7 @@ async function refresh(){
    version=response.headers.get('X-Inbox-Version')
   }
   form.hidden=true
+  if(main.hidden&&draft){note.value=draft;draft=''}
   main.hidden=state.hidden=false
   state.textContent='Connected'
  }catch(e){
@@ -372,7 +452,7 @@ form.onsubmit=e=>{
  e.preventDefault()
  connect($('input').value.trim().toLowerCase())
 }
-const dialog=$('dialog'),qr=$('dialog img')
+const dialog=$('#pair-dialog'),qr=$('#pair-dialog img')
 let expiry
 $('#pair').onclick=async()=>{
  try{

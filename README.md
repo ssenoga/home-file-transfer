@@ -94,6 +94,12 @@ Watch the progress bar for each file in a batch. Use the search box to filter fi
 
 The inbox refreshes every 2.5 seconds while the page is visible or alerts are enabled. Each file can be up to 8 GiB, with a filename of up to 216 UTF-8 bytes. Each text entry can be up to 1 MiB.
 
+### Find and preview items
+
+Combine search with **All files**, **Images** or **Text notes**. Select **Preview** to view a PNG or JPEG up to 5 MiB or a UTF-8 TXT, Markdown, CSV or log file up to 256 KiB. Text appears literally. Previewing fetches that file from the host only when you ask. HTML, SVG and PDF files remain download-only.
+
+If your session expires with an unsent draft, reconnect in the same tab to recover it. Closing or reloading the tab clears the draft. Signing out also clears it.
+
 ### Resume a transfer
 
 Uploads use 4 MiB blocks. Choose **Pause**, then **Resume**, or reconnect after an interruption. If you closed the page or restarted the host, sign in at the same address in the same browser profile and select the unchanged file or folder again within 24 hours. HomeDrop checks the contents locally before reusing the saved position. Allow browser storage for recovery across reloads. Larger folders can take time to check. Each ZIP, including its headers, must fit the 8 GiB limit.

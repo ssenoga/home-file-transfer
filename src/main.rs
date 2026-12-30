@@ -267,6 +267,30 @@ struct Upload {
     name: Option<String>,
 }
 
+// Charge a streamed upload before each write, including while the request is suspended.
+struct Reservation<'a> {
+    share: &'a Share,
+    bytes: u64,
+}
+
+impl Reservation<'_> {
+    fn reserve(&mut self, len: u64) -> Result<(), Status> {
+        let mut store = self.share.storage.lock().unwrap();
+        store.check_space(len)?;
+        store.used += len;
+        self.bytes += len;
+        Ok(())
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if self.bytes != 0 {
+            self.share.storage.lock().unwrap().used -= self.bytes;
+        }
+    }
+}
+
 async fn upload(
     State(s): State<Share>,
     Query(q): Query<Upload>,
@@ -280,35 +304,31 @@ async fn upload(
     if !valid(&id) || id.len() > 255 {
         return Err(Status::BAD_REQUEST);
     }
+    let mut reservation = Reservation {
+        share: &s,
+        bytes: 0,
+    };
     let tmp = tempfile::NamedTempFile::new_in(&s.dir).map_err(disk)?;
     let mut file = fs::File::from_std(tmp.reopen().map_err(disk)?);
-    let mut size = 0;
     use axum::body::HttpBody;
     while let Some(frame) =
         std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
     {
         if let Ok(data) = frame.map_err(|_| Status::BAD_REQUEST)?.into_data() {
-            size += data.len() as u64;
-            if size > limit {
+            let len = data.len() as u64;
+            if reservation.bytes + len > limit {
                 return Err(Status::PAYLOAD_TOO_LARGE);
             }
-            {
-                let store = s.storage.lock().unwrap();
-                if store.limit > 0 && store.used + size > store.limit {
-                    return Err(Status::INSUFFICIENT_STORAGE);
-                }
-            }
+            reservation.reserve(len)?;
             file.write_all(&data).await.map_err(disk)?;
         }
     }
     file.flush().await.map_err(disk)?;
-    let mut store = s.storage.lock().unwrap();
-    if store.limit > 0 && store.used + size > store.limit {
-        return Err(Status::INSUFFICIENT_STORAGE);
-    }
+    let store = s.storage.lock().unwrap();
+    store.check_space(0)?;
     tmp.persist_noclobber(s.dir.join(id))
         .map_err(|e| disk(e.error))?;
-    store.used += size;
+    reservation.bytes = 0;
     s.revision.fetch_add(1, Ordering::Release);
     Ok((Status::CREATED, uid.to_string()))
 }
@@ -591,4 +611,27 @@ fn accepts_http2_authority_and_rejects_conflicting_host() {
         .insert(header::HOST, "other.test".parse().unwrap());
     assert!(!matches_host(&req, "example.test:8787"));
     assert!(!matches_host(&req, "other.test"));
+}
+
+#[tokio::test]
+async fn pending_upload_reserves_quota_until_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Share::new(dir.path().into(), String::new(), String::new());
+    s.storage.lock().unwrap().limit = 5;
+    let mut pending = Reservation {
+        share: &s,
+        bytes: 0,
+    };
+    pending.reserve(3).unwrap();
+    let send = || {
+        upload(
+            State(s.clone()),
+            Query(Upload { name: None }),
+            Body::from("abc"),
+        )
+    };
+    assert_eq!(send().await, Err(Status::INSUFFICIENT_STORAGE));
+    drop(pending);
+    assert_eq!(send().await.unwrap().0, Status::CREATED);
+    assert_eq!(s.storage.lock().unwrap().used, 3);
 }

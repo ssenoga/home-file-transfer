@@ -1,4 +1,4 @@
-use crate::{Share, Status, disk, valid};
+use crate::{Share, Status, access, disk, valid};
 use axum::{
     Json,
     extract::{Query, State},
@@ -24,11 +24,20 @@ pub struct Storage {
 }
 
 fn partial(name: &str) -> bool {
-    name.strip_suffix(".part")
-        .is_some_and(|id| id.len() == 36 && Uuid::try_parse(id).is_ok())
+    name.strip_suffix(".part").is_some_and(|id| {
+        (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            || (id.len() == 36 && Uuid::try_parse(id).is_ok())
+    })
 }
 
 impl Storage {
+    pub fn check_space(&self, additional: u64) -> Result<(), Status> {
+        if self.limit != 0 && self.used + additional > self.limit {
+            return Err(Status::INSUFFICIENT_STORAGE);
+        }
+        Ok(())
+    }
+
     pub fn load(dir: &Path) -> io::Result<Self> {
         let mut storage = Self::default();
         let path = dir.join("limit-gib");
@@ -104,6 +113,12 @@ pub struct Transfer {
 }
 
 impl Transfer {
+    // Unbound UUID-only partials still count toward the quota but cannot be resumed safely.
+    fn part_name(&self) -> String {
+        let key = access::digest(&format!("{}:{}:{}", self.id, self.total, self.name));
+        format!("{key}.part")
+    }
+
     fn destination(&self) -> Result<String, Status> {
         let name = format!("{}-f-{}", self.id, self.name);
         if self.id.len() != 36 || !valid(&name) || name.len() > 255 {
@@ -137,13 +152,16 @@ pub async fn status(
         }
         return Ok(Json((len, true)));
     }
-    let offset = length(&s.dir.join(format!("{}.part", q.id)))?.unwrap_or(0);
+    let offset = length(&s.dir.join(q.part_name()))?.unwrap_or(0);
+    if offset > q.total {
+        return Err(Status::CONFLICT);
+    }
     Ok(Json((offset, false)))
 }
 
 pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
     let dest = s.dir.join(q.destination()?);
-    let path = s.dir.join(format!("{}.part", q.id));
+    let path = s.dir.join(q.part_name());
     let len = data.len() as u64;
     if len > CHUNK
         || q.offset > q.total
@@ -156,9 +174,7 @@ pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
     if length(&dest)?.is_some() || length(&path)?.unwrap_or(0) != q.offset {
         return Err(Status::CONFLICT);
     }
-    if storage.limit != 0 && storage.used + q.total - q.offset > storage.limit {
-        return Err(Status::INSUFFICIENT_STORAGE);
-    }
+    storage.check_space(q.total - q.offset)?;
     let mut file = fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -242,4 +258,29 @@ fn persisted_limit_and_discard_preserve_completed_files() {
     storage.clear(dir, Duration::ZERO).unwrap();
     assert_eq!((storage.used, storage.pending), (5, 0));
     assert!(file.exists());
+}
+
+#[tokio::test]
+async fn partial_is_bound_to_the_original_name_and_length() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = Share::new(tmp.path().into(), String::new(), String::new());
+    let mut q = Transfer {
+        id: Uuid::new_v4().to_string(),
+        name: "first".into(),
+        total: 6,
+        offset: 0,
+    };
+    assert_eq!(append(&s, &q, b"abc"), Ok(Status::NO_CONTENT));
+    q.offset = 3;
+    q.name = "other".into();
+    assert_eq!(append(&s, &q, b"xyz"), Err(Status::CONFLICT));
+    q.name = "first".into();
+    q.total = 3;
+    assert_eq!(append(&s, &q, b""), Err(Status::CONFLICT));
+    q.total = 6;
+    fs::write(tmp.path().join(q.part_name()), b"oversize").unwrap();
+    assert_eq!(
+        status(State(s), Query(q)).await.unwrap_err(),
+        Status::CONFLICT
+    );
 }

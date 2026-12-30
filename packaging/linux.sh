@@ -3,6 +3,7 @@ set -eu
 mkdir -p dist
 root=$(mktemp -d)
 mkdir -p "$root/DEBIAN" "$root/usr/bin"
+install -Dm644 LICENSE "$root/usr/share/doc/homedrop/copyright"
 install -m755 target/release/home-file-transfer "$root/usr/bin/homedrop"
 mkdir -p "$root/usr/share/applications"
 cat > "$root/usr/share/applications/homedrop.desktop" <<END

@@ -6,7 +6,8 @@ mkdir -p "$root/usr/local/bin" "$root/Applications"
 lipo -create target/aarch64-apple-darwin/release/home-file-transfer target/x86_64-apple-darwin/release/home-file-transfer -output "$root/usr/local/bin/homedrop"
 codesign --force --sign - "$root/usr/local/bin/homedrop"
 app="$root/Applications/HomeDrop.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp LICENSE "$app/Contents/Resources/LICENSE"
 cp "$root/usr/local/bin/homedrop" "$app/Contents/MacOS/HomeDrop"
 cat > "$app/Contents/Info.plist" <<'END'
 <?xml version="1.0" encoding="UTF-8"?>

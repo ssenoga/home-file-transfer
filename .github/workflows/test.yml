@@ -16,3 +16,13 @@ jobs:
       - run: cargo test --locked
       - if: runner.os == 'Linux'
         run: cargo test --locked discovers_local_host -- --ignored
+      - name: Resume an interrupted folder upload in Chromium
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: |
+          cargo build --locked
+          python3 -m venv "$RUNNER_TEMP/browser"
+          source "$RUNNER_TEMP/browser/bin/activate"
+          python -m pip install playwright==1.66.1
+          python -m playwright install --only-shell chromium
+          python tests/browser.py target/debug/home-file-transfer
