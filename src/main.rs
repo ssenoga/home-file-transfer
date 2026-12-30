@@ -1,0 +1,284 @@
+use axum::{
+    Json, Router,
+    body::Body,
+    extract::{Query, Request, State},
+    http::{HeaderMap, Method, StatusCode as Status, header},
+    middleware::{self, Next},
+    response::{Html, Response},
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    io,
+    net::{IpAddr, UdpSocket},
+    path::PathBuf,
+    time::UNIX_EPOCH,
+};
+use tokio::{
+    fs,
+    io::{AsyncReadExt, AsyncWriteExt},
+};
+use tokio_util::io::ReaderStream;
+use uuid::Uuid;
+
+#[derive(Clone)]
+struct Share {
+    dir: PathBuf,
+    host: String,
+    code: String,
+}
+
+async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Response, Status> {
+    let h = req.headers();
+    if h.get(header::HOST).is_none_or(|v| v != s.host.as_str()) {
+        return Err(Status::FORBIDDEN);
+    }
+    if req.method() != Method::GET && !h.contains_key("x-share") {
+        return Err(Status::FORBIDDEN);
+    }
+    if req.uri().path().starts_with("/api") {
+        let expected = format!("home_share={}", s.code);
+        if !h
+            .get(header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(';').any(|c| c.trim() == expected))
+        {
+            return Err(Status::UNAUTHORIZED);
+        }
+    }
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    Ok(res)
+}
+
+async fn login(
+    State(s): State<Share>,
+    headers: HeaderMap,
+) -> Result<[(header::HeaderName, String); 1], Status> {
+    if headers.get("x-share").is_none_or(|v| v != s.code.as_str()) {
+        return Err(Status::UNAUTHORIZED);
+    }
+    Ok([(
+        header::SET_COOKIE,
+        format!(
+            "home_share={}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000",
+            s.code
+        ),
+    )])
+}
+
+#[derive(Serialize)]
+struct Item {
+    id: String,
+    size: u64,
+    time: u64,
+    preview: Option<String>,
+}
+
+fn valid(id: &str) -> bool {
+    id.get(..36).is_some_and(|v| Uuid::try_parse(v).is_ok())
+        && id.get(36..).is_some_and(|v| {
+            v == "-t"
+                || (v.starts_with("-f-")
+                    && v.len() > 3
+                    && !v.contains(['/', '\\'])
+                    && !v.chars().any(char::is_control))
+        })
+}
+
+fn disk(e: io::Error) -> Status {
+    eprintln!("{e}");
+    if e.kind() == io::ErrorKind::NotFound {
+        Status::NOT_FOUND
+    } else {
+        Status::INTERNAL_SERVER_ERROR
+    }
+}
+
+async fn list(State(s): State<Share>) -> Result<Json<Vec<Item>>, Status> {
+    let mut entries = fs::read_dir(s.dir).await.map_err(disk)?;
+    let mut items = vec![];
+    while let Some(entry) = entries.next_entry().await.map_err(disk)? {
+        let Some(id) = entry
+            .file_name()
+            .to_str()
+            .map(String::from)
+            .filter(|id| valid(id))
+        else {
+            continue;
+        };
+        if !entry.file_type().await.map_err(disk)?.is_file() {
+            continue;
+        }
+        let meta = entry.metadata().await.map_err(disk)?;
+        let time = meta
+            .modified()
+            .map_err(disk)?
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let preview = if id.ends_with("-t") && id.len() == 38 {
+            let mut buf = Vec::new();
+            fs::File::open(entry.path())
+                .await
+                .map_err(disk)?
+                .take(320)
+                .read_to_end(&mut buf)
+                .await
+                .map_err(disk)?;
+            Some(String::from_utf8_lossy(&buf).into_owned())
+        } else {
+            None
+        };
+        items.push(Item {
+            id,
+            size: meta.len(),
+            time,
+            preview,
+        });
+    }
+    items.sort_by_key(|i| std::cmp::Reverse((i.time, i.id.clone())));
+    Ok(Json(items))
+}
+
+#[derive(Deserialize)]
+struct Upload {
+    name: Option<String>,
+}
+
+async fn upload(
+    State(s): State<Share>,
+    Query(q): Query<Upload>,
+    mut body: Body,
+) -> Result<Status, Status> {
+    let uid = Uuid::new_v4();
+    let (id, limit) = match q.name {
+        Some(name) => (format!("{uid}-f-{name}"), 8_u64 << 30),
+        None => (format!("{uid}-t"), 1 << 20),
+    };
+    if !valid(&id) || id.len() > 255 {
+        return Err(Status::BAD_REQUEST);
+    }
+    let tmp = tempfile::NamedTempFile::new_in(&s.dir).map_err(disk)?;
+    let mut file = fs::File::from_std(tmp.reopen().map_err(disk)?);
+    let mut size = 0;
+    use axum::body::HttpBody;
+    while let Some(frame) =
+        std::future::poll_fn(|cx| std::pin::Pin::new(&mut body).poll_frame(cx)).await
+    {
+        if let Ok(data) = frame.map_err(|_| Status::BAD_REQUEST)?.into_data() {
+            size += data.len() as u64;
+            if size > limit {
+                return Err(Status::PAYLOAD_TOO_LARGE);
+            }
+            file.write_all(&data).await.map_err(disk)?;
+        }
+    }
+    file.flush().await.map_err(disk)?;
+    tmp.persist_noclobber(s.dir.join(id))
+        .map_err(|e| disk(e.error))?;
+    Ok(Status::CREATED)
+}
+
+#[derive(Deserialize)]
+struct Key {
+    id: String,
+}
+
+async fn download(State(s): State<Share>, Query(q): Query<Key>) -> Result<Response, Status> {
+    if !valid(&q.id) {
+        return Err(Status::BAD_REQUEST);
+    }
+    let path = s.dir.join(&q.id);
+    let meta = fs::symlink_metadata(&path).await.map_err(disk)?;
+    if !meta.is_file() {
+        return Err(Status::NOT_FOUND);
+    }
+    let file = fs::File::open(path).await.map_err(disk)?;
+    let name = q.id.get(39..).unwrap_or("note.txt");
+    let encoded = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_LENGTH, meta.len())
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename*=UTF-8''{encoded}"),
+        )
+        .body(Body::from_stream(ReaderStream::new(file)))
+        .unwrap())
+}
+
+async fn remove(State(s): State<Share>, Query(q): Query<Key>) -> Result<Status, Status> {
+    if !valid(&q.id) {
+        return Err(Status::BAD_REQUEST);
+    }
+    fs::remove_file(s.dir.join(q.id)).await.map_err(disk)?;
+    Ok(Status::NO_CONTENT)
+}
+
+#[tokio::main]
+async fn main() -> io::Result<()> {
+    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    socket.connect("192.0.2.1:80")?;
+    let IpAddr::V4(ip) = socket.local_addr()?.ip() else {
+        unreachable!()
+    };
+    if !ip.is_private() {
+        return Err(io::Error::other("Connect to a private home network first"));
+    }
+    let listener = tokio::net::TcpListener::bind((ip, 8787)).await?;
+    let host = listener.local_addr()?.to_string();
+    let dir = PathBuf::from(std::env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?)
+        .join(".home-file-transfer");
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let code_path = dir.join("code");
+    let code = match std::fs::read_to_string(&code_path) {
+        Ok(code) => code,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let code = Uuid::new_v4().simple().to_string()[..10].to_string();
+            std::fs::write(code_path, &code)?;
+            code
+        }
+        Err(e) => return Err(e),
+    };
+    if code.len() != 10 || !code.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(io::Error::other("Invalid access code file"));
+    }
+    println!(
+        "Open http://{host} on both computers\nAccess code  {code}\nKeep this window open. Press Ctrl+C to stop."
+    );
+    let share = Share { dir, code, host };
+    let app = Router::new()
+        .route("/", get(async || Html(include_str!("index.html"))))
+        .route("/login", post(login))
+        .route("/api", get(list).post(upload))
+        .route("/api/item", get(download).delete(remove))
+        .layer(middleware::from_fn_with_state(share.clone(), guard))
+        .with_state(share);
+    axum::serve(listener, app).await
+}
+
+#[test]
+fn only_share_items() {
+    let id = Uuid::new_v4();
+    assert!(valid(&format!("{id}-f-📄.txt")));
+    assert!(valid(&format!("{id}-t")));
+    for path in [
+        "code",
+        "../code",
+        "-f-../../code",
+        "-f-",
+        "-t/../code",
+        "-f-a\nb",
+    ] {
+        assert!(!valid(path) && !valid(&format!("{id}{path}")));
+    }
+}

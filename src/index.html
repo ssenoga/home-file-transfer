@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HomeDrop</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:6vh 5vw;max-width:1000px;background:#f4f8ff;color:#162962;font:16px/1.5 "Avenir Next","Segoe UI",sans-serif}
+header,article,.row{display:flex;align-items:center;gap:14px}
+h1,h2,p{margin:0}
+h1{font-size:32px;letter-spacing:-1.6px}
+h2{font-size:22px;letter-spacing:-.6px}
+header{margin-bottom:38px}
+small,p{color:#506188}
+button,input,textarea,a{font:inherit;color:inherit}
+button,a{display:inline-block;text-decoration:none;cursor:pointer;background:#e5edff;padding:9px 15px;border:0;border-radius:9px;font-weight:600}
+button:hover,a:hover{filter:brightness(.94)}
+button:disabled{opacity:.6}
+.primary{background:#214dce;color:white}
+input,textarea{width:100%;border:1px solid #b7c9eb;border-radius:10px;padding:12px}
+input{margin:18px 0}
+form{max-width:410px;margin:10vh auto;background:white;padding:30px;border-radius:18px}
+form p{margin-top:10px}
+#state{margin-left:auto;background:#aef1cb;padding:5px 12px;border-radius:20px;font-size:14px}
+#composer{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:40px}
+#drop{background:#dceaff;border:2px dashed #90ade9;border-radius:18px;font-size:19px;min-height:210px}
+#drop.over{background:#aef1cb}
+svg{display:block;margin:0 auto 10px}
+#drop small{display:block;font-weight:400;font-size:15px}
+#note{background:white;border:1px solid #cddaf5;border-radius:18px;padding:14px;text-align:right}
+textarea{resize:vertical;min-height:125px;border:none;display:block;margin-bottom:8px}
+article{padding:19px 0;border-bottom:1px solid #d2def5;flex-wrap:wrap}
+.data{flex:1;min-width:150px;overflow-wrap:anywhere;white-space:pre-wrap;max-height:240px;overflow:auto}
+.data small{display:block;margin-top:5px}
+.remove{background:transparent;color:#854258;padding:8px}
+#msg{color:#92244a;overflow-wrap:anywhere}
+#msg:not(:empty),#empty{padding:16px 0}
+[hidden]{display:none!important}
+@media(max-width:650px){#composer{grid-template-columns:1fr}#drop{min-height:175px}.data{flex-basis:100%}header{gap:8px}h1{font-size:26px}body{padding-top:24px}}
+</style>
+<header>
+<svg width="44" height="44" viewBox="0 0 44 44" style="margin:0" aria-hidden="true"><rect width="44" height="44" rx="13" fill="#214dce"/><path d="M10 16h23l-6-6M34 28H11l6 6" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/></svg>
+<h1>HomeDrop</h1><span id="state" hidden></span>
+</header>
+<p role="status" id="msg"></p>
+<form hidden>
+<h2>Join your shared inbox</h2>
+<p>Enter the access code shown in the terminal on the computer running HomeDrop.</p>
+<input aria-label="Access code" placeholder="Access code" autocomplete="off" required maxlength="10" spellcheck="false">
+<button class="primary">Connect</button>
+</form>
+<main hidden>
+<section id="composer">
+<button id="drop">
+<svg width="164" height="90" viewBox="0 0 164 90" aria-hidden="true">
+<g stroke="#162962" stroke-width="2.5" stroke-linejoin="round">
+<rect x="4" y="36" width="59" height="39" rx="5" fill="white"/>
+<path fill="#91bafa" d="M1 74h66l-5 6H6z"/>
+<rect x="99" y="32" width="61" height="42" rx="5" fill="#214dce"/>
+<path d="M130 74v7m-12 1h24M33 58Q77 -20 131 55" stroke-dasharray="4 4" fill="none"/>
+<path d="M119 51l13 6 1-14" stroke="#fff" fill="none"/>
+<path fill="#aef1cb" d="M60 16l15-5 8 5 19-6 8 27-39 12z"/>
+</g></svg>
+Drop files here<small>or click to choose files</small></button>
+<input type="file" multiple hidden>
+<div id="note"><textarea aria-label="Shared text" placeholder="Paste text, a link or a snippet…" maxlength="1048576"></textarea>
+<button id="send" class="primary">Send text</button></div>
+</section>
+<h2>Shared inbox</h2>
+<p id="empty">Files and text from either computer will appear here.</p>
+<section id="items"></section>
+</main>
+<script>
+const $=s=>document.querySelector(s)
+const form=$('form'),main=$('main'),msg=$('#msg'),state=$('#state'),drop=$('#drop'),files=$('[type=file]'),note=$('textarea')
+let snapshot,loading=false
+function showError(e){msg.textContent=e.message}
+async function request(url,method='GET',body,code='1'){
+ const res=await fetch(url,{method,body,headers:{'X-Share':code}})
+ if(res.status===401){
+  main.hidden=state.hidden=true
+  form.hidden=false
+  if(url==='/login')throw Error('Check the access code and try again.')
+  throw Error('Connect to view the inbox.')
+ }
+ if(!res.ok)throw Error(({400:'Try a shorter file name.',413:'Limit exceeded. Send up to 8 GiB per file or 1 MiB of text.',404:'This item was removed.'})[res.status]||'Transfer failed. Check the host and available disk space.')
+ return res
+}
+function element(tag,text){
+ const el=document.createElement(tag)
+ el.textContent=text
+ return el
+}
+function row(item){
+ const url='/api/item?id='+encodeURIComponent(item.id)
+ const isText=item.preview!==null
+ const article=element('article',''),data=element('div','')
+ data.className='data'
+ const content=element(isText?'div':'strong',isText?item.preview:item.id.slice(39))
+ data.append(content,element('small',new Date(item.time).toLocaleString()+'  •  '+item.size.toLocaleString()+' bytes'))
+ article.append(data)
+ if(isText){
+  const copy=element('button','Copy text')
+  copy.onclick=async()=>{
+   try{
+    const text=await (await request(url)).text()
+    content.textContent=text
+    const field=element('textarea',text)
+    field.style.position='fixed'
+    field.style.left='-9999px'
+    document.body.append(field)
+    field.select()
+    let ok
+    try{ok=document.execCommand('copy')}finally{field.remove()}
+    if(!ok)throw Error('Select the expanded text and copy it manually.')
+    copy.textContent='Copied'
+    setTimeout(()=>copy.textContent='Copy text',1800)
+   }catch(e){showError(e)}
+  }
+  if(item.size>320){
+   const expand=element('button','Show all')
+   expand.onclick=async()=>{try{content.textContent=await (await request(url)).text();expand.remove()}catch(e){showError(e)}}
+   article.append(expand)
+  }
+  article.append(copy)
+ }else{
+  const link=element('a','Download')
+  link.href=url
+  link.download=item.id.slice(39)
+  article.append(link)
+ }
+ const remove=element('button','Remove')
+ remove.className='remove'
+ remove.onclick=async()=>{
+  if(!confirm('Remove this shared copy from both computers?'))return
+  try{await request(url,'DELETE');await refresh()}catch(e){showError(e)}
+ }
+ article.append(remove)
+ return article
+}
+async function refresh(){
+ if(loading)return
+ loading=true
+ try{
+  const raw=await (await request('/api')).text()
+  if(raw!==snapshot){
+   const items=JSON.parse(raw)
+   $('#items').replaceChildren(...items.map(row))
+   $('#empty').hidden=items.length>0
+   snapshot=raw
+  }
+  form.hidden=true
+  main.hidden=state.hidden=false
+  state.textContent='Connected'
+ }catch(e){
+  state.textContent='Offline'
+  if(main.hidden&&form.hidden){form.hidden=false;showError(e)}
+ }finally{loading=false}
+}
+form.onsubmit=async e=>{
+ e.preventDefault()
+ try{await request('/login','POST',null,$('input').value.trim().toLowerCase());form.reset();msg.textContent='';await refresh()}catch(e){showError(e)}
+}
+async function send(batch){
+ if(drop.disabled)return
+ drop.disabled=$('#send').disabled=note.disabled=true
+ try{
+  for(const file of batch){
+   msg.textContent=file?'Sending '+file.name+'…':'Sending text…'
+   await request(file?'/api?name='+encodeURIComponent(file.name):'/api','POST',file||note.value)
+   if(!file)note.value=''
+  }
+  msg.textContent=''
+ }catch(e){showError(e)}
+ finally{drop.disabled=$('#send').disabled=note.disabled=false;files.value='';await refresh()}
+}
+$('#send').onclick=()=>note.value.trim()?send([null]):note.focus()
+drop.onclick=()=>files.click()
+files.onchange=()=>send([...files.files])
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')}
+drop.ondragleave=()=>drop.classList.remove('over')
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');send([...e.dataTransfer.files])}
+refresh()
+setInterval(()=>{if(!main.hidden&&!document.hidden)refresh()},2500)
+</script>
+</html>
