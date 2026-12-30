@@ -4,7 +4,7 @@ use axum::{
     extract::{Query, Request, State},
     http::{HeaderMap, Method, StatusCode as Status, header},
     middleware::{self, Next},
-    response::{Html, Response},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
 use serde::{Deserialize, Serialize};
@@ -12,6 +12,10 @@ use std::{
     io,
     net::{IpAddr, UdpSocket},
     path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::UNIX_EPOCH,
 };
 use tokio::{
@@ -26,6 +30,7 @@ struct Share {
     dir: PathBuf,
     host: String,
     code: String,
+    revision: Arc<AtomicU64>,
 }
 
 async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Response, Status> {
@@ -85,6 +90,9 @@ fn valid(id: &str) -> bool {
                 || (v.starts_with("-f-")
                     && v.len() > 3
                     && !v.contains(['/', '\\'])
+                    && (!cfg!(windows)
+                        || (!v.contains([':', '*', '?', '"', '<', '>', '|'])
+                            && !v.ends_with(['.', ' '])))
                     && !v.chars().any(char::is_control))
         })
 }
@@ -98,7 +106,14 @@ fn disk(e: io::Error) -> Status {
     }
 }
 
-async fn list(State(s): State<Share>) -> Result<Json<Vec<Item>>, Status> {
+async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, Status> {
+    let revision = s.revision.load(Ordering::Acquire).to_string();
+    if headers
+        .get("x-inbox-version")
+        .is_some_and(|v| v == revision.as_str())
+    {
+        return Ok(Status::NO_CONTENT.into_response());
+    }
     let mut entries = fs::read_dir(s.dir).await.map_err(disk)?;
     let mut items = vec![];
     while let Some(entry) = entries.next_entry().await.map_err(disk)? {
@@ -129,7 +144,8 @@ async fn list(State(s): State<Share>) -> Result<Json<Vec<Item>>, Status> {
                 .read_to_end(&mut buf)
                 .await
                 .map_err(disk)?;
-            Some(String::from_utf8_lossy(&buf).into_owned())
+            let end = std::str::from_utf8(&buf).map_or_else(|e| e.valid_up_to(), str::len);
+            Some(String::from_utf8_lossy(&buf[..end]).into_owned())
         } else {
             None
         };
@@ -140,8 +156,8 @@ async fn list(State(s): State<Share>) -> Result<Json<Vec<Item>>, Status> {
             preview,
         });
     }
-    items.sort_by_key(|i| std::cmp::Reverse((i.time, i.id.clone())));
-    Ok(Json(items))
+    items.sort_by(|a, b| (b.time, &b.id).cmp(&(a.time, &a.id)));
+    Ok(([("x-inbox-version", revision)], Json(items)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -180,6 +196,7 @@ async fn upload(
     file.flush().await.map_err(disk)?;
     tmp.persist_noclobber(s.dir.join(id))
         .map_err(|e| disk(e.error))?;
+    s.revision.fetch_add(1, Ordering::Release);
     Ok(Status::CREATED)
 }
 
@@ -216,6 +233,7 @@ async fn remove(State(s): State<Share>, Query(q): Query<Key>) -> Result<Status, 
         return Err(Status::BAD_REQUEST);
     }
     fs::remove_file(s.dir.join(q.id)).await.map_err(disk)?;
+    s.revision.fetch_add(1, Ordering::Release);
     Ok(Status::NO_CONTENT)
 }
 
@@ -231,7 +249,8 @@ async fn main() -> io::Result<()> {
     }
     let listener = tokio::net::TcpListener::bind((ip, 8787)).await?;
     let host = listener.local_addr()?.to_string();
-    let dir = PathBuf::from(std::env::var_os("HOME").ok_or(io::ErrorKind::NotFound)?)
+    let dir = std::env::home_dir()
+        .ok_or_else(|| io::Error::other("Cannot locate your home directory"))?
         .join(".home-file-transfer");
     std::fs::create_dir_all(&dir)?;
     #[cfg(unix)]
@@ -255,7 +274,12 @@ async fn main() -> io::Result<()> {
     println!(
         "Open http://{host} on both computers\nAccess code  {code}\nKeep this window open. Press Ctrl+C to stop."
     );
-    let share = Share { dir, code, host };
+    let share = Share {
+        dir,
+        code,
+        host,
+        revision: Arc::new(AtomicU64::new(Uuid::new_v4().as_u64_pair().0)),
+    };
     let app = Router::new()
         .route("/", get(async || Html(include_str!("index.html"))))
         .route("/login", post(login))
@@ -281,4 +305,64 @@ fn only_share_items() {
     ] {
         assert!(!valid(path) && !valid(&format!("{id}{path}")));
     }
+}
+
+#[tokio::test]
+async fn inbox_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Share {
+        dir: dir.path().to_owned(),
+        host: String::new(),
+        code: String::new(),
+        revision: Arc::new(AtomicU64::new(1)),
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert("x-inbox-version", "1".parse().unwrap());
+    assert_eq!(
+        list(State(s.clone()), headers.clone())
+            .await
+            .unwrap()
+            .status(),
+        Status::NO_CONTENT
+    );
+    let bytes = &b"\x00\xffHello"[..];
+    let result = upload(
+        State(s.clone()),
+        Query(Upload {
+            name: Some("report 📄.bin".into()),
+        }),
+        Body::from(bytes),
+    )
+    .await;
+    assert_eq!(result, Ok(Status::CREATED));
+    let response = list(State(s.clone()), headers).await.unwrap();
+    assert_eq!(response.headers()["x-inbox-version"], "2");
+    let id = std::fs::read_dir(dir.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap();
+    let file = download(State(s.clone()), Query(Key { id: id.clone() }))
+        .await
+        .unwrap();
+    assert_eq!(
+        axum::body::to_bytes(file.into_body(), 100).await.unwrap(),
+        bytes
+    );
+    assert_eq!(
+        remove(State(s.clone()), Query(Key { id })).await,
+        Ok(Status::NO_CONTENT)
+    );
+    assert_eq!(s.revision.load(Ordering::Acquire), 3);
+    let too_large = upload(
+        State(s),
+        Query(Upload { name: None }),
+        Body::from(vec![0; 1048577]),
+    )
+    .await;
+    assert_eq!(too_large, Err(Status::PAYLOAD_TOO_LARGE));
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }

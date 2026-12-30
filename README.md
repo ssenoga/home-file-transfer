@@ -22,18 +22,9 @@ cd home-file-transfer
 
 ## 2. Start HomeDrop on the host
 
-Run the commands for your operating system. The first build needs internet access to download dependencies and may take a few minutes.
+The first build needs internet access to download dependencies and may take a few minutes.
 
-### Windows · PowerShell
-
-HomeDrop uses the `HOME` environment variable to locate its storage folder. Set it in the current PowerShell window each time you start a new session.
-
-```powershell
-$env:HOME = $env:USERPROFILE
-cargo run --locked
-```
-
-### Linux and macOS · Terminal
+In Windows PowerShell, Linux Terminal or macOS Terminal, run the same command.
 
 ```sh
 cargo run --locked
@@ -57,6 +48,8 @@ On macOS, you can also double-click `HomeDrop.command` in the project folder.
 | Receive text | Select **Copy text** and paste it where you need it. |
 | Clean up | Select **Remove** to delete the shared copy for everyone. Originals and downloaded copies stay on their devices. |
 
+Watch the progress bar for each file in a batch. Use the search box to filter filenames and text previews as you type. For longer notes, select **Show all** to read beyond the first 320 bytes.
+
 The inbox refreshes every 2.5 seconds while the page is visible. Each file can be up to 8 GiB, with a filename of up to 216 UTF-8 bytes. Each text entry can be up to 1 MiB.
 
 ## Stop, restart and manage storage
@@ -65,7 +58,7 @@ Press **Ctrl+C** in the host terminal to stop sharing. Repeat step 2 to start ag
 
 | Host | Storage folder |
 | --- | --- |
-| Windows with the PowerShell setup above | `%USERPROFILE%\.home-file-transfer` |
+| Windows | `%USERPROFILE%\.home-file-transfer` |
 | Linux or macOS | `~/.home-file-transfer` |
 
 To revoke access, stop HomeDrop, delete only the file named `code` inside the storage folder and restart. Enter the new code on each device you want to reconnect.
