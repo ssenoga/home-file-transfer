@@ -1,4 +1,5 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod access;
 mod desktop;
 mod hosting;
 use axum::{
@@ -32,40 +33,69 @@ use uuid::Uuid;
 struct Share {
     dir: PathBuf,
     host: String,
-    code: String,
+    access: Arc<std::sync::Mutex<access::Access>>,
     revision: Arc<AtomicU64>,
-    session: Uuid,
-    pairing: Arc<std::sync::Mutex<Option<(Uuid, std::time::Instant)>>>,
 }
 
 impl Share {
     fn new(dir: PathBuf, code: String, host: String) -> Self {
         Self {
             dir,
-            code,
+            access: Arc::new(std::sync::Mutex::new(access::Access {
+                code,
+                ..Default::default()
+            })),
             host,
             revision: Arc::new(AtomicU64::new(Uuid::new_v4().as_u64_pair().0)),
-            session: Uuid::new_v4(),
-            pairing: Default::default(),
         }
-    }
-    fn accept(&self, value: &str) -> bool {
-        if value == self.code {
-            return true;
-        }
-        let Ok(token) = Uuid::try_parse(value) else {
-            return false;
-        };
-        let mut pair = self.pairing.lock().unwrap();
-        if pair.is_some_and(|(id, start)| id == token && start.elapsed().as_secs() < 120) {
-            *pair = None;
-            return true;
-        }
-        false
     }
 }
 
-async fn pair(State(s): State<Share>) -> Result<impl IntoResponse, Status> {
+fn token(headers: &HeaderMap) -> Result<&str, Status> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix("__Host-home_share="))
+        .ok_or(Status::UNAUTHORIZED)
+}
+
+fn cookie(token: &str, age: &str) -> [(header::HeaderName, String); 1] {
+    [(
+        header::SET_COOKIE,
+        format!("__Host-home_share={token}; Path=/; Secure; HttpOnly; SameSite=Strict{age}"),
+    )]
+}
+
+async fn remember(
+    State(s): State<Share>,
+    headers: HeaderMap,
+    name: String,
+) -> Result<impl IntoResponse, Status> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
+        return Err(Status::BAD_REQUEST);
+    }
+    let value = token(&headers)?;
+    s.access
+        .lock()
+        .unwrap()
+        .remember(&s.dir, &access::digest(value), name.into())
+        .map_err(disk)?;
+    Ok(cookie(value, &format!("; Max-Age={}", access::LIFETIME)))
+}
+
+async fn logout(State(s): State<Share>, headers: HeaderMap) -> Result<impl IntoResponse, Status> {
+    s.access
+        .lock()
+        .unwrap()
+        .remove(&s.dir, &access::digest(token(&headers)?), false)
+        .map_err(disk)?;
+    Ok(cookie("", "; Max-Age=0"))
+}
+
+async fn pair(State(s): State<Share>, headers: HeaderMap) -> Result<impl IntoResponse, Status> {
     let token = Uuid::new_v4();
     let url = format!("https://{}/#pair={token}", s.host);
     let svg = qrcode::QrCode::new(url)
@@ -73,7 +103,11 @@ async fn pair(State(s): State<Share>) -> Result<impl IntoResponse, Status> {
         .render::<qrcode::render::svg::Color>()
         .min_dimensions(260, 260)
         .build();
-    *s.pairing.lock().unwrap() = Some((token, std::time::Instant::now()));
+    let mut access = s.access.lock().unwrap();
+    if !access.valid(&access::digest(self::token(&headers)?)) {
+        return Err(Status::UNAUTHORIZED);
+    }
+    access.pairing = Some((token, std::time::Instant::now()));
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], svg))
 }
 
@@ -95,19 +129,20 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
     if req.method() != Method::GET && !h.contains_key("x-share") {
         return Err(Status::FORBIDDEN);
     }
+    let mut browser = None;
     if req.uri().path().starts_with("/api") {
-        let expected = format!("__Host-home_share={}", s.session);
-        if !h
-            .get_all(header::COOKIE)
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .any(|v| v.split(';').any(|c| c.trim() == expected))
-        {
+        let id = access::digest(token(h)?);
+        let access = s.access.lock().unwrap();
+        if !access.valid(&id) {
             return Err(Status::UNAUTHORIZED);
         }
+        browser = Some(format!("{}-{}", &id[..8], access.devices[&id].trusted));
     }
     let mut res = next.run(req).await;
     let h = res.headers_mut();
+    if let Some(browser) = browser {
+        h.insert("x-browser", browser.parse().unwrap());
+    }
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
     h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; img-src 'self' blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
@@ -118,20 +153,15 @@ async fn login(
     State(s): State<Share>,
     headers: HeaderMap,
 ) -> Result<[(header::HeaderName, String); 1], Status> {
+    let mut access = s.access.lock().unwrap();
     if !headers
         .get("x-share")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| s.accept(v))
+        .is_some_and(|v| access.accept(v))
     {
         return Err(Status::UNAUTHORIZED);
     }
-    Ok([(
-        header::SET_COOKIE,
-        format!(
-            "__Host-home_share={}; Path=/; Secure; HttpOnly; SameSite=Strict",
-            s.session
-        ),
-    )])
+    Ok(cookie(&access.issue(), ""))
 }
 
 #[derive(Serialize)]
@@ -228,7 +258,7 @@ async fn upload(
     State(s): State<Share>,
     Query(q): Query<Upload>,
     mut body: Body,
-) -> Result<Status, Status> {
+) -> Result<(Status, String), Status> {
     let uid = Uuid::new_v4();
     let (id, limit) = match q.name {
         Some(name) => (format!("{uid}-f-{name}"), 8_u64 << 30),
@@ -256,7 +286,7 @@ async fn upload(
     tmp.persist_noclobber(s.dir.join(id))
         .map_err(|e| disk(e.error))?;
     s.revision.fetch_add(1, Ordering::Release);
-    Ok(Status::CREATED)
+    Ok((Status::CREATED, uid.to_string()))
 }
 
 #[derive(Deserialize)]
@@ -350,12 +380,13 @@ async fn host(
     }
     let (tls, fingerprint) = hosting::tls(&dir, &ip.to_string()).await?;
     let share = Share::new(dir, code.clone(), host.clone());
+    share.access.lock().unwrap().load(&share.dir)?;
     hosting::schedule(&share)?;
     let advertisement = desktop::advertise().await;
     if let Some(sender) = events {
         let _ = sender.send(Ok(desktop::Details {
             url: format!("https://{host}"),
-            code,
+            share: share.clone(),
             fingerprint,
             advertised: advertisement.is_ok(),
         }));
@@ -368,6 +399,8 @@ async fn host(
         .route("/", get(async || Html(include_str!("index.html"))))
         .route("/login", post(login))
         .route("/api/pair", post(pair))
+        .route("/api/remember", post(remember))
+        .route("/api/logout", post(logout))
         .route("/api", get(list).post(upload))
         .route("/api/item", get(download).delete(remove))
         .layer(middleware::from_fn_with_state(share.clone(), guard))
@@ -421,7 +454,8 @@ async fn inbox_round_trip() {
         Body::from(bytes),
     )
     .await;
-    assert_eq!(result, Ok(Status::CREATED));
+    let (status, uid) = result.unwrap();
+    assert_eq!(status, Status::CREATED);
     let response = list(State(s.clone()), headers).await.unwrap();
     assert_eq!(response.headers()["x-inbox-version"], "2");
     let id = std::fs::read_dir(dir.path())
@@ -432,6 +466,7 @@ async fn inbox_round_trip() {
         .file_name()
         .into_string()
         .unwrap();
+    assert!(id.starts_with(&uid));
     let file = download(State(s.clone()), Query(Key { id: id.clone() }))
         .await
         .unwrap();
@@ -457,13 +492,16 @@ async fn inbox_round_trip() {
 #[test]
 fn pairing_is_single_use_and_expires() {
     use std::time::{Duration, Instant};
-    let s = Share::new(PathBuf::new(), "test".into(), String::new());
+    let mut s = access::Access {
+        code: "test".into(),
+        ..Default::default()
+    };
     let id = Uuid::new_v4();
-    *s.pairing.lock().unwrap() = Some((id, Instant::now()));
+    s.pairing = Some((id, Instant::now()));
     assert!(!s.accept("wrong"));
     assert!(s.accept(&id.to_string()));
     assert!(!s.accept(&id.to_string()));
-    *s.pairing.lock().unwrap() = Some((id, Instant::now() - Duration::from_secs(121)));
+    s.pairing = Some((id, Instant::now() - Duration::from_secs(121)));
     assert!(!s.accept(&id.to_string()));
 }
 

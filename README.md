@@ -61,6 +61,19 @@ For terminal hosting on Linux and macOS, use `cargo run --locked` or the install
 
 Select **Pair a device** in a connected browser. Scan the QR code on another device and verify the certificate as above. Each QR works once for two minutes. Generating another invalidates the previous one. Closing the dialog hides the code but does not revoke it. If scanning fails, use the address and access code.
 
+## Remember or revoke a browser
+
+Each browser has an eight-character ID shown above its inbox. On a private computer, select **Remember browser** and give it a name to keep access for 30 days at the same host address. Temporary sessions expire after 24 hours or when the host restarts. Choose **Sign out** to forget this browser immediately.
+
+In the host desktop window, open **Manage devices**. Match the ID, select **Revoke**, then **Confirm revoke**. HomeDrop rejects future requests from that session, changes the shared access code and invalidates pending QR codes. Other sessions stay connected. Use **Show** to see the new code. Revocation cannot erase previously received copies. If a computer has multiple browser profiles, revoke each affected ID.
+
+## Optional startup and alerts
+
+- **Start hosting at login** — Check **Open HomeDrop and host this inbox at login** in the desktop window. This applies to your user account. Enable it only on a computer that stays on trusted networks. Uncheck it before moving or uninstalling HomeDrop. If the network is unavailable at login, connect and choose **Start an inbox**.
+- **Desktop alerts** — In a supported desktop browser, select **Enable alerts** and allow notifications. Leave that tab open. Alerts omit filenames and message text, and skip uploads sent from the same tab. Background tabs may receive alerts late. Select **Disable alerts**, reload the tab or sign out to stop them.
+
+Both features start off. Startup uses your desktop session, so you do not need to leave a terminal open.
+
 ## Share files and text
 
 | To do this | On either device |
@@ -74,18 +87,18 @@ Select **Pair a device** in a connected browser. Scan the QR code on another dev
 
 Watch the progress bar for each file in a batch. Use the search box to filter filenames and text previews as you type. For longer notes, select **Show all** to read beyond the first 320 bytes.
 
-The inbox refreshes every 2.5 seconds while the page is visible. Each file can be up to 8 GiB, with a filename of up to 216 UTF-8 bytes. Each text entry can be up to 1 MiB.
+The inbox refreshes every 2.5 seconds while the page is visible or alerts are enabled. Each file can be up to 8 GiB, with a filename of up to 216 UTF-8 bytes. Each text entry can be up to 1 MiB.
 
 ## Stop, restart and manage storage
 
-Quit HomeDrop or press **Ctrl+C** in the host terminal to stop sharing. Start the host again as in step 1. Each restart signs out all browsers. Shared items stay on the host until you remove them, so keep an eye on free disk space.
+Quit HomeDrop or press **Ctrl+C** in the host terminal to stop sharing. Start the host again as in step 1. Each restart signs out temporary browsers. Shared items stay on the host until you remove them, so keep an eye on free disk space.
 
 | Host | Storage folder |
 | --- | --- |
 | Windows | `%USERPROFILE%\.home-file-transfer` |
 | Linux or macOS | `~/.home-file-transfer` |
 
-Keep the storage folder private. It includes the access code and TLS private keys. Files on disk are not encrypted by HomeDrop. To revoke access, stop HomeDrop, delete only the file named `code` inside the storage folder and restart. Enter the new code on each device you want to reconnect.
+Keep the storage folder private. It includes the access code and TLS private keys. Files on disk are not encrypted by HomeDrop. To revoke **all** access, stop HomeDrop, delete only the file named `code` inside the storage folder and restart. Enter the new code on each device you want to reconnect.
 
 ## Optional automatic cleanup
 

@@ -63,7 +63,7 @@ impl Discovery {
 
 pub struct Details {
     pub url: String,
-    pub code: String,
+    pub share: super::Share,
     pub fingerprint: String,
     pub advertised: bool,
 }
@@ -76,6 +76,9 @@ struct Desktop {
     details: Option<Details>,
     error: Option<String>,
     reveal: bool,
+    pending: Option<String>,
+    startup: Option<(auto_launch::AutoLaunch, bool)>,
+    notice: String,
 }
 
 impl Desktop {
@@ -85,7 +88,32 @@ impl Desktop {
         ui.label("Share files and text over your private network.");
         ui.separator();
         ui.heading("This computer");
+        if let Some((launch, enabled)) = &mut self.startup {
+            if ui
+                .checkbox(enabled, "Open HomeDrop and host this inbox at login")
+                .changed()
+            {
+                let result = if *enabled {
+                    launch.enable()
+                } else {
+                    launch.disable()
+                };
+                self.notice = match result {
+                    Ok(()) => String::new(),
+                    Err(e) => {
+                        *enabled = !*enabled;
+                        format!("Startup setting failed. {e}")
+                    }
+                };
+            }
+        } else {
+            ui.weak("Login settings unavailable.");
+        }
+        if !self.notice.is_empty() {
+            ui.label(&self.notice);
+        }
         if let Some(d) = &self.details {
+            let mut access = d.share.access.lock().unwrap();
             ui.horizontal_wrapped(|ui| {
                 ui.hyperlink_to("Open inbox", &d.url);
                 ui.monospace(&d.url);
@@ -96,7 +124,7 @@ impl Desktop {
             ui.horizontal(|ui| {
                 ui.label("Access code");
                 if self.reveal {
-                    ui.monospace(&d.code);
+                    ui.monospace(&access.code);
                 }
                 if ui
                     .button(if self.reveal { "Hide" } else { "Show" })
@@ -105,7 +133,7 @@ impl Desktop {
                     self.reveal = !self.reveal;
                 }
                 if ui.button("Copy code").clicked() {
-                    ui.ctx().copy_text(d.code.clone())
+                    ui.ctx().copy_text(access.code.clone())
                 }
             });
             ui.label("Compare this SHA-256 fingerprint with the browser certificate.");
@@ -114,6 +142,34 @@ impl Desktop {
                 ui.label("Discovery unavailable. Share the link manually.");
             }
             ui.label("Keep this window open while sharing. Quit to stop hosting.");
+            let mut revoke = None;
+            ui.collapsing("Manage devices", |ui| {
+                ui.label("Match the browser ID with the inbox. Revoking changes the access code and cancels pending QR codes.");
+                if !access.devices.keys().any(|id| access.valid(id)) {
+                    ui.weak("No devices connected yet.");
+                }
+                for (id, device) in &access.devices {
+                    if !access.valid(id) { continue; }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.monospace(&id[..8]);
+                        ui.label(&device.name);
+                        if self.pending.as_ref() == Some(id) {
+                            if ui.button("Confirm revoke").clicked() { revoke = Some(id.clone()); }
+                            if ui.button("Cancel").clicked() { self.pending = None; }
+                        } else if ui.button("Revoke").clicked() {
+                            self.pending = Some(id.clone());
+                        }
+                    });
+                }
+            });
+            if let Some(id) = revoke {
+                self.pending = None;
+                self.reveal = false;
+                self.notice = match access.remove(&d.share.dir, &id, true) {
+                    Ok(()) => "Device revoked. Use Show to see the new access code.".into(),
+                    Err(e) => format!("Could not save all changes. {e}"),
+                };
+            }
         } else if self.hosting {
             ui.spinner();
         } else {
@@ -189,9 +245,24 @@ impl eframe::App for Desktop {
     }
 }
 
+fn startup_setting() -> io::Result<Option<(auto_launch::AutoLaunch, bool)>> {
+    Ok(auto_launch::AutoLaunchBuilder::new()
+        .set_app_name("HomeDrop")
+        .set_app_path(&std::env::current_exe()?.to_string_lossy())
+        .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
+        .set_args(&["--desktop", "--host"])
+        .build()
+        .ok()
+        .and_then(|launch| launch.is_enabled().ok().map(|enabled| (launch, enabled))))
+}
+
 pub fn run(start: bool) -> io::Result<()> {
     let (sender, events) = mpsc::channel();
+    let startup = startup_setting()?;
     let mut app = Desktop {
+        startup,
+        pending: None,
+        notice: String::new(),
         discovery: Discovery::new().ok(),
         events,
         sender,
@@ -236,4 +307,37 @@ async fn discovers_local_host() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("No announcement received");
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn login_setting_uses_isolated_home() {
+    if let Ok(root) = std::env::var("HOMEDROP_TEST_HOME") {
+        let path = std::path::PathBuf::from(root);
+        assert_eq!(std::env::home_dir().unwrap(), path);
+        assert!(path.join("test-marker").exists());
+        let (setting, enabled) = startup_setting().unwrap().unwrap();
+        assert!(!enabled);
+        setting.enable().unwrap();
+        let plist =
+            std::fs::read_to_string(path.join("Library/LaunchAgents/HomeDrop.plist")).unwrap();
+        assert!(
+            setting.is_enabled().unwrap()
+                && plist.contains("--host")
+                && plist.contains("--desktop")
+        );
+        setting.disable().unwrap();
+        assert!(!setting.is_enabled().unwrap());
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("Library")).unwrap();
+    std::fs::write(home.path().join("test-marker"), "").unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .env("HOME", home.path())
+        .env("HOMEDROP_TEST_HOME", home.path())
+        .arg("login_setting_uses_isolated_home")
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
