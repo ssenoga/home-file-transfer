@@ -45,7 +45,7 @@ async fn cleanup(s: &Share, age: Duration) -> io::Result<()> {
             .elapsed()
             .is_ok_and(|elapsed| elapsed >= age)
         {
-            match fs::remove_file(entry.path()).await {
+            match s.storage.lock().unwrap().remove(&entry.path()) {
                 Ok(()) => {
                     s.revision.fetch_add(1, Ordering::Release);
                 }
@@ -58,6 +58,20 @@ async fn cleanup(s: &Share, age: Duration) -> io::Result<()> {
 }
 
 pub fn schedule(s: &Share) -> io::Result<()> {
+    let pending = s.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(e) = pending
+                .storage
+                .lock()
+                .unwrap()
+                .clear(&pending.dir, Duration::from_secs(86400))
+            {
+                eprintln!("Could not clear expired uploads: {e}");
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
     let Some(value) = std::env::var_os("HOMEDROP_KEEP_DAYS") else {
         return Ok(());
     };

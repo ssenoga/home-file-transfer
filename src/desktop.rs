@@ -77,6 +77,8 @@ struct Desktop {
     error: Option<String>,
     reveal: bool,
     pending: Option<String>,
+    limit: u32,
+    clear_pending: bool,
     startup: Option<(auto_launch::AutoLaunch, bool)>,
     notice: String,
 }
@@ -113,6 +115,42 @@ impl Desktop {
             ui.label(&self.notice);
         }
         if let Some(d) = &self.details {
+            ui.collapsing("Storage", |ui| {
+                let mut store = d.share.storage.lock().unwrap();
+                ui.label(format!(
+                    "{:.2} MiB used, including {:.2} MiB unfinished",
+                    store.used as f64 / 1048576.,
+                    store.pending as f64 / 1048576.
+                ));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Limit in GiB (0 for unlimited)");
+                    ui.add(egui::DragValue::new(&mut self.limit));
+                    if ui.button("Save limit").clicked() {
+                        self.notice = match store.set_limit(&d.share.dir, self.limit) {
+                            Ok(()) => "Storage limit saved.".into(),
+                            Err(e) => e.to_string(),
+                        };
+                    }
+                });
+                ui.weak("Lowering the limit never removes existing items.");
+                if store.pending > 0 {
+                    if self.clear_pending {
+                        ui.label("Discard all partial transfers, including active uploads?");
+                        if ui.button("Confirm discard").clicked() {
+                            self.clear_pending = false;
+                            self.notice = match store.clear(&d.share.dir, Duration::ZERO) {
+                                Ok(()) => "Unfinished uploads cleared.".into(),
+                                Err(e) => e.to_string(),
+                            };
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.clear_pending = false;
+                        }
+                    } else if ui.button("Discard unfinished uploads").clicked() {
+                        self.clear_pending = true;
+                    }
+                }
+            });
             let mut access = d.share.access.lock().unwrap();
             ui.horizontal_wrapped(|ui| {
                 ui.hyperlink_to("Open inbox", &d.url);
@@ -224,7 +262,11 @@ impl eframe::App for Desktop {
         ctx.request_repaint_after(Duration::from_millis(500));
         while let Ok(event) = self.events.try_recv() {
             match event {
-                Ok(details) => self.details = Some(details),
+                Ok(details) => {
+                    self.limit =
+                        (details.share.storage.lock().unwrap().limit / crate::storage::GIB) as u32;
+                    self.details = Some(details);
+                }
                 Err(message) => {
                     self.error = Some(message);
                     self.hosting = false;
@@ -262,6 +304,8 @@ pub fn run(start: bool) -> io::Result<()> {
     let mut app = Desktop {
         startup,
         pending: None,
+        limit: 0,
+        clear_pending: false,
         notice: String::new(),
         discovery: Discovery::new().ok(),
         events,

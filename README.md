@@ -1,5 +1,7 @@
 # HomeDrop
 
+[Website and interactive demo](https://ssenoga.github.io/home-file-transfer/) · [Downloads](https://github.com/ssenoga/home-file-transfer/releases/latest) · [Contributing](CONTRIBUTING.md)
+
 Share files, links and text between devices on your home network. Drop a photo into the browser on your laptop and download it on your desktop, or paste a snippet on one computer and copy it on the other.
 
 One computer runs HomeDrop and stores the shared inbox. This computer is the **host**. Every device, including the host, uses the same browser page to send and receive items. Only the host needs HomeDrop. Install the desktop app on another computer too if you want it to find nearby hosts automatically.
@@ -7,6 +9,8 @@ One computer runs HomeDrop and stores the shared inbox. This computer is the **h
 **Upgrading from HTTP?** Restart the host and update bookmarks to the printed `https://` address. Existing shared files stay in place. Consider rotating your old code using the instructions below.
 
 > Use a trusted private network. HTTPS encrypts transfers. Verify the host certificate before joining. Everyone with access can read, add and remove items. Keep the code and QR private. Never forward port 8787 on your router.
+
+![Sample inbox with a shared folder and note](docs/inbox.png)
 
 ## 1. Start one host
 
@@ -79,6 +83,7 @@ Both features start off. Startup uses your desktop session, so you do not need t
 | To do this | On either device |
 | --- | --- |
 | Send files | Drag files onto **Drop files here** or click to choose one or more files. |
+| Send a folder | Choose **Send folder as ZIP** and select a folder. Nested file paths are preserved. The browser omits empty directories. |
 | Receive a file | Select **Download** beside the file in the shared inbox. |
 | Send text or a link | Paste it into the text box and select **Send text**. |
 | Share clipboard text | Select **Paste clipboard**, review the draft, then press Ctrl+Enter or Command+Enter to send. If browser permissions prevent reading, paste manually. HomeDrop never reads the clipboard in the background. |
@@ -88,6 +93,18 @@ Both features start off. Startup uses your desktop session, so you do not need t
 Watch the progress bar for each file in a batch. Use the search box to filter filenames and text previews as you type. For longer notes, select **Show all** to read beyond the first 320 bytes.
 
 The inbox refreshes every 2.5 seconds while the page is visible or alerts are enabled. Each file can be up to 8 GiB, with a filename of up to 216 UTF-8 bytes. Each text entry can be up to 1 MiB.
+
+### Resume a transfer
+
+Uploads use 4 MiB blocks. Choose **Pause**, then **Resume**, or reconnect after an interruption. If you closed the page or restarted the host, sign in at the same address in the same browser profile and select the unchanged file or folder again within 24 hours. HomeDrop checks the contents locally before reusing the saved position. Allow browser storage for recovery across reloads. Larger folders can take time to check. Each ZIP, including its headers, must fit the 8 GiB limit.
+
+Completed downloads support HTTP byte ranges. Use your browser’s download manager to resume where supported. The host must still have the file and your browser must be signed in.
+
+### Control storage use
+
+The inbox shows the total size of shared files, notes and unfinished transfers. In the host app expand **Storage**, set a limit in whole GiB and choose **Save limit**. Zero means unlimited and is the default. The limit applies to shared data, separate from available disk space. Lowering it leaves existing items intact. Remove unneeded items or increase the limit to continue.
+
+Unfinished transfers are hidden from the inbox and cleared on startup or hourly after 24 hours of inactivity. **Discard unfinished uploads** removes all partial copies immediately after confirmation, including active transfers. Completed items are unaffected.
 
 ## Stop, restart and manage storage
 
@@ -117,3 +134,8 @@ Use any positive whole number of days. To disable cleanup, stop the host and sta
 - **The other device cannot connect.** Check that the host is awake and the server is running. Guest Wi-Fi may block connections between devices. Allow incoming TCP connections on port 8787 from your private network in the host firewall.
 - **The address changed or looks wrong.** Restart HomeDrop after changing networks. A VPN can affect which private IPv4 address HomeDrop selects. Use the newly printed address on both devices and update any bookmarks.
 - **The terminal cannot find Cargo.** Reopen the terminal after installing Rust and check that `cargo --version` works. Return to the folder containing `Cargo.toml` before starting HomeDrop.
+
+
+## License
+
+HomeDrop uses the [MIT license](LICENSE). Folder uploads use a local copy of [client-zip 2.6.0](https://github.com/Touffy/client-zip) under its [MIT license](src/vendor/client-zip.LICENSE).

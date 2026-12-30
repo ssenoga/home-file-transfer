@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HomeDrop · A shared inbox on your home network</title>
+<meta name="description" content="Move files, folders and clipboard text between your devices on your private network. Free and open source for Windows, macOS and Linux.">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:17px/1.55 "Avenir Next","Segoe UI",system-ui,sans-serif;color:#162962;background:#f4f8ff}
+header,footer,section{width:min(1150px,89%);margin:auto}
+header,footer,nav,.actions{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+header,footer{justify-content:space-between;padding:25px 0}
+header{border-bottom:1px solid #c7d8fa}
+a{color:#214dce;font-weight:650;text-underline-offset:5px}
+a:hover{color:#132a74}
+.brand{display:flex;gap:11px;align-items:center;font-size:26px;font-weight:800;letter-spacing:-1.3px}
+h1,h2,p{margin:0}
+h1,h2{line-height:1.04;letter-spacing:-.055em}
+h1{font-size:clamp(48px,5.6vw,76px)}
+h2{font-size:clamp(34px,4vw,54px)}
+p{max-width:60ch;color:#40517a}
+.hero,.how{display:grid;grid-template-columns:1fr 1fr;gap:6%;align-items:center;padding:84px 0}
+.hero p,.how p{margin:24px 0 32px;font-size:20px}
+.primary{display:inline-block;background:#214dce;color:white;padding:14px 20px;border-radius:12px;text-decoration:none}
+.primary:hover{background:#162962;color:white}
+small{display:block;margin-top:18px;color:#506188}
+figure{margin:0;background:#dceaff;border-radius:30px;padding:7%;text-align:center}
+figure svg{display:block;width:100%;margin-bottom:24px}
+button{font:inherit;color:inherit;background:white;border:2px solid #162962;border-radius:12px;padding:10px 20px;cursor:pointer;font-weight:650;box-shadow:0 4px #162962}
+button:active{transform:translateY(3px);box-shadow:none}
+figcaption{font-size:14px;margin-top:15px}
+.how{border-top:1px solid #c7d8fa;grid-template-columns:1.16fr 1fr}
+picture img{display:block;width:100%;border:1px solid #b5c8ec;border-radius:16px}
+ol{padding-left:1.3em}
+li{margin:14px 0;padding-left:5px}
+li::marker{font-weight:700;color:#214dce}
+#download{background:#162962;color:white;padding:65px 0}
+#download p,#download small{color:#dceaff;margin:20px 0}
+#download a{color:white}
+#download .primary{background:#aef1cb;color:#162962}
+#download .primary:hover{background:white}
+#download .actions{gap:14px}
+footer{font-size:15px}
+@media(max-width:800px){.hero,.how{grid-template-columns:1fr;gap:38px;padding:48px 0}.how picture{order:2}header,nav,.actions{gap:15px}header{font-size:15px}.brand{font-size:23px}figure{padding:6%}.hero p,.how p{font-size:18px}picture img{max-width:480px;margin:auto}}
+</style>
+<header>
+<div class="brand"><svg width="38" height="38" viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" rx="13" fill="#214dce"/><path d="M10 16h23l-6-6M34 28H11l6 6" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/></svg>HomeDrop</div>
+<nav><a href="#setup">How it works</a><a href="https://github.com/ssenoga/home-file-transfer">GitHub</a></nav>
+</header>
+<main>
+<section class="hero">
+<div>
+<h1>Stop emailing files to yourself.</h1>
+<p>Drop a folder on your laptop. Pick it up on your desktop. HomeDrop gives your devices one shared inbox on your private network.</p>
+<div class="actions"><a class="primary" href="#download">Download HomeDrop</a><a href="#setup">See the inbox</a></div>
+<small>Free and open source. No account or cloud storage required.</small>
+</div>
+<figure>
+<svg viewBox="0 0 480 290" role="img" aria-label="A laptop and desktop exchanging a sample folder">
+<g stroke="#162962" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+<rect x="12" y="116" width="174" height="112" rx="12" fill="white"/>
+<path fill="#90ade9" d="M3 228h194l-16 17H20Z"/>
+<rect x="290" y="102" width="177" height="124" rx="12" fill="#214dce"/>
+<path d="M379 226v22m-33 0h66M100 167Q240 -98 379 165" stroke-dasharray="6 14" fill="none"/>
+<path d="M357 155l23 14 5-26" stroke="white" fill="none"/>
+<g id="folder" transform="translate(100 169)"><path fill="#aef1cb" d="M-47-34h32l12 11h50v57h-94z"/><path d="M-47-16h94"/></g>
+</g>
+<g fill="#162962" text-anchor="middle" font-size="18" font-weight="650"><text x="100" y="279">Laptop</text><text x="379" y="279">Desktop</text></g>
+</svg>
+<button id="demo">Send sample folder</button>
+<figcaption aria-live="polite">Try the demo. No files leave this page.</figcaption>
+</figure>
+</section>
+<section class="how" id="setup">
+<picture><source media="(max-width:600px)" srcset="mobile.png"><img width="1080" style="height:auto" src="inbox.png" alt="HomeDrop inbox showing a text note and the downloadable Kampala photos ZIP"></picture>
+<div>
+<h2>One host. Any browser.</h2>
+<ol>
+<li>Install HomeDrop on one computer. Choose <strong>Start an inbox</strong> and keep it awake.</li>
+<li>On your other device, open the host link. Check the certificate fingerprint against the host window before entering the code.</li>
+<li>Send files, folders or text either way. A folder arrives as a ZIP. If Wi-Fi drops, choose <strong>Resume</strong> when you reconnect.</li>
+</ol>
+<p>Shared copies stay on the host. Set a storage limit, remove individual items, or turn on automatic cleanup.</p>
+<a href="https://github.com/ssenoga/home-file-transfer#readme">Read the setup guide</a>
+</div>
+</section>
+<div id="download"><section>
+<h2>Get HomeDrop</h2>
+<p>Choose the computer that will host your inbox. The other devices only need a browser.</p>
+<div class="actions">
+<a class="primary" href="https://github.com/ssenoga/home-file-transfer/releases/latest/download/HomeDrop-Windows-x64.exe">Windows x64</a>
+<a class="primary" href="https://github.com/ssenoga/home-file-transfer/releases/latest/download/HomeDrop-macOS-universal.pkg">macOS · Intel and Apple silicon</a>
+<a class="primary" href="https://github.com/ssenoga/home-file-transfer/releases/latest/download/HomeDrop-Linux-amd64.deb">Debian and Ubuntu x64</a>
+</div>
+<small>Installers are unsigned. The Mac package is not notarized. Use the <a href="https://github.com/ssenoga/home-file-transfer#build-from-source-instead">source instructions</a> if your system blocks installation.</small>
+<a href="https://github.com/ssenoga/home-file-transfer/releases/latest">Release notes and checksums</a>
+</section></div>
+</main>
+<footer><span>HomeDrop · MIT license</span><a href="https://github.com/ssenoga/home-file-transfer/issues">Report a problem</a></footer>
+<script>
+const button=document.querySelector('#demo'),folder=document.querySelector('#folder')
+let delivered=false
+button.onclick=async()=>{
+ button.disabled=true
+ const path=['translate(100px,169px)','translate(240px,36px)','translate(379px,169px)']
+ if(delivered)path.reverse()
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&folder.animate){
+  await folder.animate(path.map(transform=>({transform})),{duration:650,easing:'ease-in-out'}).finished
+ }
+ folder.style.transform=path[2]
+ delivered=!delivered
+ button.textContent=delivered?'Send it back':'Send sample folder'
+ document.querySelector('figcaption').textContent='Demo complete. The folder is on the '+(delivered?'desktop.':'laptop.')
+ button.disabled=false
+}
+</script>
+</html>

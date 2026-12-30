@@ -2,6 +2,7 @@
 mod access;
 mod desktop;
 mod hosting;
+mod storage;
 use axum::{
     Json, Router,
     body::Body,
@@ -26,7 +27,7 @@ use tokio::{
     fs,
     io::{AsyncReadExt, AsyncWriteExt},
 };
-use tokio_util::io::ReaderStream;
+
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -35,6 +36,7 @@ struct Share {
     host: String,
     access: Arc<std::sync::Mutex<access::Access>>,
     revision: Arc<AtomicU64>,
+    storage: Arc<std::sync::Mutex<storage::Storage>>,
 }
 
 impl Share {
@@ -46,6 +48,7 @@ impl Share {
                 ..Default::default()
             })),
             host,
+            storage: Default::default(),
             revision: Arc::new(AtomicU64::new(Uuid::new_v4().as_u64_pair().0)),
         }
     }
@@ -126,9 +129,10 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
     if !matches_host(&req, &s.host) {
         return Err(Status::FORBIDDEN);
     }
-    if req.method() != Method::GET && !h.contains_key("x-share") {
+    if !matches!(*req.method(), Method::GET | Method::HEAD) && !h.contains_key("x-share") {
         return Err(Status::FORBIDDEN);
     }
+    let inbox = req.uri().path() == "/api";
     let mut browser = None;
     if req.uri().path().starts_with("/api") {
         let id = access::digest(token(h)?);
@@ -142,10 +146,19 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
     let h = res.headers_mut();
     if let Some(browser) = browser {
         h.insert("x-browser", browser.parse().unwrap());
+        if inbox {
+            let storage = s.storage.lock().unwrap();
+            h.insert(
+                "x-storage",
+                format!("{},{},{}", storage.used, storage.limit, storage.pending)
+                    .parse()
+                    .unwrap(),
+            );
+        }
     }
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; img-src 'self' blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     Ok(res)
 }
 
@@ -279,12 +292,23 @@ async fn upload(
             if size > limit {
                 return Err(Status::PAYLOAD_TOO_LARGE);
             }
+            {
+                let store = s.storage.lock().unwrap();
+                if store.limit > 0 && store.used + size > store.limit {
+                    return Err(Status::INSUFFICIENT_STORAGE);
+                }
+            }
             file.write_all(&data).await.map_err(disk)?;
         }
     }
     file.flush().await.map_err(disk)?;
+    let mut store = s.storage.lock().unwrap();
+    if store.limit > 0 && store.used + size > store.limit {
+        return Err(Status::INSUFFICIENT_STORAGE);
+    }
     tmp.persist_noclobber(s.dir.join(id))
         .map_err(|e| disk(e.error))?;
+    store.used += size;
     s.revision.fetch_add(1, Ordering::Release);
     Ok((Status::CREATED, uid.to_string()))
 }
@@ -294,7 +318,11 @@ struct Key {
     id: String,
 }
 
-async fn download(State(s): State<Share>, Query(q): Query<Key>) -> Result<Response, Status> {
+async fn download(
+    State(s): State<Share>,
+    Query(q): Query<Key>,
+    req: Request,
+) -> Result<Response, Status> {
     if !valid(&q.id) {
         return Err(Status::BAD_REQUEST);
     }
@@ -303,25 +331,35 @@ async fn download(State(s): State<Share>, Query(q): Query<Key>) -> Result<Respon
     if !meta.is_file() {
         return Err(Status::NOT_FOUND);
     }
-    let file = fs::File::open(path).await.map_err(disk)?;
     let name = q.id.get(39..).unwrap_or("note.txt");
     let encoded = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
-    Ok(Response::builder()
-        .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_LENGTH, meta.len())
-        .header(
-            header::CONTENT_DISPOSITION,
-            format!("attachment; filename*=UTF-8''{encoded}"),
-        )
-        .body(Body::from_stream(ReaderStream::new(file)))
-        .unwrap())
+    let mut response = tower_http::services::ServeFile::new(path)
+        .try_call(req)
+        .await
+        .map_err(disk)?
+        .map(Body::new);
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        "application/octet-stream".parse().unwrap(),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        format!("attachment; filename*=UTF-8''{encoded}")
+            .parse()
+            .unwrap(),
+    );
+    Ok(response)
 }
 
 async fn remove(State(s): State<Share>, Query(q): Query<Key>) -> Result<Status, Status> {
     if !valid(&q.id) {
         return Err(Status::BAD_REQUEST);
     }
-    fs::remove_file(s.dir.join(q.id)).await.map_err(disk)?;
+    s.storage
+        .lock()
+        .unwrap()
+        .remove(&s.dir.join(q.id))
+        .map_err(disk)?;
     s.revision.fetch_add(1, Ordering::Release);
     Ok(Status::NO_CONTENT)
 }
@@ -381,6 +419,7 @@ async fn host(
     let (tls, fingerprint) = hosting::tls(&dir, &ip.to_string()).await?;
     let share = Share::new(dir, code.clone(), host.clone());
     share.access.lock().unwrap().load(&share.dir)?;
+    *share.storage.lock().unwrap() = storage::Storage::load(&share.dir)?;
     hosting::schedule(&share)?;
     let advertisement = desktop::advertise().await;
     if let Some(sender) = events {
@@ -397,6 +436,21 @@ async fn host(
     }
     let app = Router::new()
         .route("/", get(async || Html(include_str!("index.html"))))
+        .route(
+            "/client-zip.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    concat!(
+                        "/* client-zip 2.6.0\n",
+                        include_str!("vendor/client-zip.LICENSE"),
+                        "*/\n",
+                        include_str!("vendor/client-zip.js")
+                    ),
+                )
+            }),
+        )
+        .route("/api/transfer", get(storage::status).post(storage::chunk))
         .route("/login", post(login))
         .route("/api/pair", post(pair))
         .route("/api/remember", post(remember))
@@ -467,9 +521,30 @@ async fn inbox_round_trip() {
         .into_string()
         .unwrap();
     assert!(id.starts_with(&uid));
-    let file = download(State(s.clone()), Query(Key { id: id.clone() }))
-        .await
-        .unwrap();
+    let partial = download(
+        State(s.clone()),
+        Query(Key { id: id.clone() }),
+        Request::builder()
+            .header(header::RANGE, "bytes=2-")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(partial.status(), Status::PARTIAL_CONTENT);
+    assert_eq!(
+        axum::body::to_bytes(partial.into_body(), 100)
+            .await
+            .unwrap(),
+        &bytes[2..]
+    );
+    let file = download(
+        State(s.clone()),
+        Query(Key { id: id.clone() }),
+        Request::new(Body::empty()),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         axum::body::to_bytes(file.into_body(), 100).await.unwrap(),
         bytes

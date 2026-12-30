@@ -1,0 +1,245 @@
+use crate::{Share, Status, disk, valid};
+use axum::{
+    Json,
+    extract::{Query, State},
+};
+use serde::Deserialize;
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+    sync::atomic::Ordering,
+    time::Duration,
+};
+use uuid::Uuid;
+
+pub const CHUNK: u64 = 4 << 20;
+pub const GIB: u64 = 1 << 30;
+
+#[derive(Default)]
+pub struct Storage {
+    pub used: u64,
+    pub pending: u64,
+    pub limit: u64,
+}
+
+fn partial(name: &str) -> bool {
+    name.strip_suffix(".part")
+        .is_some_and(|id| id.len() == 36 && Uuid::try_parse(id).is_ok())
+}
+
+impl Storage {
+    pub fn load(dir: &Path) -> io::Result<Self> {
+        let mut storage = Self::default();
+        let path = dir.join("limit-gib");
+        if path.try_exists()? {
+            storage.limit = fs::read_to_string(path)?
+                .trim()
+                .parse::<u32>()
+                .map_err(io::Error::other)? as u64
+                * GIB;
+        }
+        for item in fs::read_dir(dir)? {
+            let item = item?;
+            let name = item.file_name().to_string_lossy().into_owned();
+            if !(valid(&name) || partial(&name)) || !item.file_type()?.is_file() {
+                continue;
+            }
+            let len = item.metadata()?.len();
+            storage.used += len;
+            if partial(&name) {
+                storage.pending += len;
+            }
+        }
+        Ok(storage)
+    }
+    pub fn set_limit(&mut self, dir: &Path, gib: u32) -> io::Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        write!(tmp, "{gib}")?;
+        tmp.persist(dir.join("limit-gib"))?;
+        self.limit = u64::from(gib) * GIB;
+        Ok(())
+    }
+    pub fn remove(&mut self, path: &Path) -> io::Result<()> {
+        let meta = fs::symlink_metadata(path)?;
+        if !meta.is_file() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        fs::remove_file(path)?;
+        self.used = self.used.saturating_sub(meta.len());
+        if path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .is_some_and(partial)
+        {
+            self.pending = self.pending.saturating_sub(meta.len());
+        }
+        Ok(())
+    }
+    pub fn clear(&mut self, dir: &Path, age: Duration) -> io::Result<()> {
+        for item in fs::read_dir(dir)? {
+            let item = item?;
+            if partial(&item.file_name().to_string_lossy())
+                && item.file_type()?.is_file()
+                && item
+                    .metadata()?
+                    .modified()?
+                    .elapsed()
+                    .is_ok_and(|elapsed| elapsed >= age)
+            {
+                self.remove(&item.path())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Transfer {
+    pub id: String,
+    pub name: String,
+    pub total: u64,
+    #[serde(default)]
+    pub offset: u64,
+}
+
+impl Transfer {
+    fn destination(&self) -> Result<String, Status> {
+        let name = format!("{}-f-{}", self.id, self.name);
+        if self.id.len() != 36 || !valid(&name) || name.len() > 255 {
+            return Err(Status::BAD_REQUEST);
+        }
+        if self.total > 8 * GIB {
+            return Err(Status::PAYLOAD_TOO_LARGE);
+        }
+        Ok(name)
+    }
+}
+
+fn length(path: &Path) -> Result<Option<u64>, Status> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => Ok(Some(m.len())),
+        Ok(_) => Err(Status::BAD_REQUEST),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(disk(e)),
+    }
+}
+
+pub async fn status(
+    State(s): State<Share>,
+    Query(q): Query<Transfer>,
+) -> Result<Json<(u64, bool)>, Status> {
+    let dest = q.destination()?;
+    let _guard = s.storage.lock().unwrap();
+    if let Some(len) = length(&s.dir.join(dest))? {
+        if len != q.total {
+            return Err(Status::CONFLICT);
+        }
+        return Ok(Json((len, true)));
+    }
+    let offset = length(&s.dir.join(format!("{}.part", q.id)))?.unwrap_or(0);
+    Ok(Json((offset, false)))
+}
+
+pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
+    let dest = s.dir.join(q.destination()?);
+    let path = s.dir.join(format!("{}.part", q.id));
+    let len = data.len() as u64;
+    if len > CHUNK
+        || q.offset > q.total
+        || len > q.total - q.offset
+        || (len == 0 && q.offset != q.total)
+    {
+        return Err(Status::BAD_REQUEST);
+    }
+    let mut storage = s.storage.lock().unwrap();
+    if length(&dest)?.is_some() || length(&path)?.unwrap_or(0) != q.offset {
+        return Err(Status::CONFLICT);
+    }
+    if storage.limit != 0 && storage.used + q.total - q.offset > storage.limit {
+        return Err(Status::INSUFFICIENT_STORAGE);
+    }
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&path)
+        .map_err(disk)?;
+    if let Err(e) = file.write_all(data) {
+        file.set_len(q.offset).map_err(disk)?;
+        return Err(disk(e));
+    }
+    storage.used += len;
+    storage.pending += len;
+    if q.offset + len != q.total {
+        return Ok(Status::NO_CONTENT);
+    }
+    file.sync_all().map_err(disk)?;
+    drop(file);
+    fs::rename(path, dest).map_err(disk)?;
+    storage.pending -= q.total;
+    s.revision.fetch_add(1, Ordering::Release);
+    Ok(Status::CREATED)
+}
+
+pub async fn chunk(
+    State(s): State<Share>,
+    Query(q): Query<Transfer>,
+    body: axum::body::Body,
+) -> Result<Status, Status> {
+    let data = axum::body::to_bytes(body, CHUNK as usize)
+        .await
+        .map_err(|_| Status::PAYLOAD_TOO_LARGE)?;
+    tokio::task::spawn_blocking(move || append(&s, &q, &data))
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+}
+
+#[test]
+fn resumes_after_restart_without_duplication_or_overwriting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = Share::new(tmp.path().into(), String::new(), String::new());
+    let mut q = Transfer {
+        id: Uuid::new_v4().to_string(),
+        name: "test.zip".into(),
+        total: 6,
+        offset: 0,
+    };
+    assert_eq!(append(&s, &q, b"123"), Ok(Status::NO_CONTENT));
+    assert_eq!(append(&s, &q, b"123"), Err(Status::CONFLICT));
+    let mut usage = Storage::load(tmp.path()).unwrap();
+    assert_eq!(usage.pending, 3);
+    usage.limit = 5;
+    *s.storage.lock().unwrap() = usage;
+    q.offset = 3;
+    assert_eq!(append(&s, &q, b"456"), Err(Status::INSUFFICIENT_STORAGE));
+    s.storage.lock().unwrap().limit = 6;
+    assert_eq!(append(&s, &q, b"456"), Ok(Status::CREATED));
+    assert_eq!(append(&s, &q, b"456"), Err(Status::CONFLICT));
+    assert_eq!(
+        fs::read(tmp.path().join(q.destination().unwrap())).unwrap(),
+        b"123456"
+    );
+    assert_eq!(s.storage.lock().unwrap().pending, 0);
+    q.id = "../code".into();
+    assert_eq!(append(&s, &q, b"456"), Err(Status::BAD_REQUEST));
+}
+
+#[test]
+fn persisted_limit_and_discard_preserve_completed_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    Storage::default().set_limit(dir, 2).unwrap();
+    let file = dir.join(format!("{}-f-user.part", Uuid::new_v4()));
+    fs::write(&file, b"hello").unwrap();
+    fs::write(dir.join(format!("{}.part", Uuid::new_v4())), b"xyz").unwrap();
+    let mut storage = Storage::load(dir).unwrap();
+    assert_eq!(
+        (storage.limit, storage.used, storage.pending),
+        (2 * GIB, 8, 3)
+    );
+    storage.clear(dir, Duration::from_secs(86400)).unwrap();
+    assert_eq!(storage.pending, 3);
+    storage.clear(dir, Duration::ZERO).unwrap();
+    assert_eq!((storage.used, storage.pending), (5, 0));
+    assert!(file.exists());
+}

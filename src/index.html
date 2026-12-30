@@ -73,6 +73,13 @@ progress{width:100%;accent-color:#214dce}
 <img alt="One-time pairing QR code">
 <button id="close">Close</button>
 </dialog>
+<div class="row" style="margin-bottom:14px">
+<button id="chooseFolder">Send folder as ZIP</button>
+
+<small id="storage"></small>
+<button id="pause" hidden>Pause</button>
+<button id="resume" hidden>Resume</button>
+</div>
 <progress hidden aria-label="File upload"></progress>
 <section id="composer">
 <button id="drop">
@@ -86,7 +93,8 @@ progress{width:100%;accent-color:#214dce}
 <path fill="#aef1cb" d="M60 16l15-5 8 5 19-6 8 27-39 12z"/>
 </g></svg>
 Drop files here<small>or click to choose files</small></button>
-<input type="file" multiple hidden>
+<input id="files" type="file" multiple hidden>
+<input type="file" id="folder" webkitdirectory multiple hidden>
 <div id="note"><textarea aria-label="Shared text" placeholder="Paste text, a link or a snippet…" maxlength="1048576"></textarea>
 <button id="paste">Paste clipboard</button> <button id="send" class="primary">Send text</button></div>
 </section>
@@ -98,7 +106,7 @@ Drop files here<small>or click to choose files</small></button>
 </main>
 <script>
 const $=s=>document.querySelector(s)
-const form=$('form'),main=$('main'),msg=$('#msg'),state=$('#state'),drop=$('#drop'),files=$('[type=file]'),note=$('textarea')
+const form=$('form'),main=$('main'),msg=$('#msg'),state=$('#state'),drop=$('#drop'),files=$('#files'),note=$('textarea')
 const search=$('[type=search]'),progress=$('progress')
 let version='',loading=false,known=null,alerts=false,generation=0
 const sent=new Set()
@@ -107,6 +115,9 @@ function signedOut(){
  version=''
  known=null
  sent.clear()
+ paused=true
+ retryBatch=[]
+ $('#resume').hidden=true
  main.hidden=state.hidden=true
  form.hidden=false
  $('#items').replaceChildren()
@@ -165,29 +176,105 @@ function showError(e){msg.className='error';msg.textContent=e.message}
 async function request(url,method='GET',body,code='1'){
  const headers={'X-Share':code}
  if(url==='/api'&&method==='GET'&&version)headers['X-Inbox-Version']=version
- const res=body instanceof File?await upload(url,body):await fetch(url,{method,body,headers})
+ let res
+ try{res=await fetch(url,{method,body,headers})}
+ catch{throw Error('Connection lost. Reconnect and try again.')}
  if(res.status===401){
   signedOut()
   if(url==='/login')throw Error('Check the access code and try again.')
   throw Error('Connect to view the inbox.')
  }
- if(res.status<200||res.status>=300)throw Error(({400:'Try a shorter file name without special characters.',413:'Limit exceeded. Send up to 8 GiB per file or 1 MiB of text.',404:'This item was removed.'})[res.status]||'Transfer failed. Check the host and available disk space.')
+ if(res.status<200||res.status>=300)throw Error(({507:'Storage limit reached. Remove shared items or raise the limit on the host.',409:'The upload changed. Select Resume to check its position.',400:'Try a shorter file name without special characters.',413:'Limit exceeded. Send up to 8 GiB per file or 1 MiB of text.',404:'This item was removed.'})[res.status]||'Transfer failed. Check the host and available disk space.')
  return res
 }
-function upload(url,file){
- return new Promise((resolve,reject)=>{
-  if(file.size>8*1024**3)return reject(Error('Files must be 8 GiB or smaller.'))
-  const xhr=new XMLHttpRequest()
-  xhr.open('POST',url)
-  xhr.setRequestHeader('X-Share','1')
-  progress.hidden=false
-  progress.max=file.size||1
-  progress.value=0
-  xhr.upload.onprogress=e=>progress.value=e.loaded
-  xhr.onload=()=>resolve(xhr)
-  xhr.onerror=()=>reject(Error('Upload interrupted. Check your connection and try again.'))
-  xhr.send(file)
- })
+const CHUNK=4*1024*1024
+const folder=$('#folder')
+let paused=false,retryBatch=[]
+function sizeLabel(bytes){
+ const unit=bytes>=1024**3?3:bytes>=1024**2?2:bytes>=1024?1:0
+ return (bytes/1024**unit).toLocaleString(undefined,{maximumFractionDigits:2})+' '+['B','KiB','MiB','GiB'][unit]
+}
+async function folderArchive(selected){
+ const {makeZip,predictLength}=await import('/client-zip.js')
+ const entries=selected.map(input=>({input,name:input.webkitRelativePath,size:input.size,lastModified:input.lastModified}))
+ entries.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)
+ for(const {name} of entries){
+  if(name.includes('\\')||name.split('/').some(p=>!p||p==='.'||p==='..'))throw Error('Choose a folder with standard file paths.')
+ }
+ return {name:entries[0].name.split('/')[0]+'.zip',size:Number(predictLength(entries)),stream:()=>makeZip(entries)}
+}
+async function* blocks(file){
+ const reader=file.stream().getReader()
+ let block=new Uint8Array(CHUNK),used=0
+ try{
+  for(;;){
+   const {done,value}=await reader.read()
+   if(done)break
+   for(let i=0;i<value.length;){
+    const take=Math.min(CHUNK-used,value.length-i)
+    block.set(value.subarray(i,i+take),used)
+    i+=take
+    used+=take
+    if(used===CHUNK){
+     yield block
+     block=new Uint8Array(CHUNK)
+     used=0
+    }
+   }
+  }
+  if(used)yield block.subarray(0,used)
+ }finally{await reader.cancel()}
+}
+function checkPause(){
+ if(paused)throw Error('Paused. Resume here or select the same item again within 24 hours.')
+}
+async function hash(bytes){
+ const digest=await crypto.subtle.digest('SHA-256',bytes)
+ return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+}
+async function transfer(file,label){
+ if(file.size>8*1024**3)throw Error('Files and folder archives must each fit within 8 GiB.')
+ progress.hidden=false
+ progress.max=file.size||1
+ progress.value=0
+ msg.textContent='Checking '+label
+ // Identify the exact bytes before reusing any existing upload, even if the name and size match.
+ let hashes=''
+ for await(const block of blocks(file)){
+  checkPause()
+  hashes+=await hash(block)
+  progress.value+=block.length
+ }
+ const key='homedrop-upload-'+await hash(new TextEncoder().encode(JSON.stringify([file.name,file.size,hashes])))
+ let id=crypto.randomUUID()
+ try{
+  const saved=JSON.parse(localStorage.getItem(key))
+  if(saved&&Date.now()-saved.time<86400000)id=saved.id
+  localStorage.setItem(key,JSON.stringify({id,time:Date.now()}))
+ }catch{}
+ const url='/api/transfer?'+new URLSearchParams({id,name:file.name,total:file.size})
+ const [offset,complete]=await (await request(url)).json()
+ if(!complete){
+  let pos=0
+  progress.value=offset
+  msg.textContent=(offset?'Resuming ':'Sending ')+label
+  for await(const block of blocks(file)){
+   checkPause()
+   const end=pos+block.length
+   const index=pos/CHUNK*64
+   if(await hash(block)!==hashes.slice(index,index+64))throw Error('The source changed. Select it again.')
+   if(end>offset){
+    const start=Math.max(pos,offset)
+    await request(url+'&offset='+start,'POST',block.subarray(start-pos))
+    progress.value=end
+   }
+   pos=end
+  }
+  if(pos!==file.size)throw Error('The source changed. Select it again.')
+  if(offset===file.size)await request(url+'&offset='+offset,'POST',new Uint8Array())
+ }
+ try{localStorage.removeItem(key)}catch{}
+ return id
 }
 function element(tag,text){
  const el=document.createElement(tag)
@@ -256,6 +343,8 @@ async function refresh(){
  try{
   const response=await request('/api')
   if(started!==generation)return
+  const [used,limit,pending]=response.headers.get('X-Storage').split(',').map(Number)
+  $('#storage').textContent=sizeLabel(used)+(limit?' of '+sizeLabel(limit):'')+' used'+(pending?' · '+sizeLabel(pending)+' unfinished':'')
   const [id,remembered]=response.headers.get('X-Browser').split('-')
   $('#browser').textContent=(remembered==='true'?'Remembered browser ':'Browser ')+id
   $('#remember').hidden=remembered==='true'
@@ -300,19 +389,42 @@ dialog.onclose=()=>{
  qr.removeAttribute('src')
 }
 async function send(batch){
- if(drop.disabled)return
- drop.disabled=$('#send').disabled=note.disabled=true
+ if(drop.disabled||!batch.length)return
+ paused=false
+ retryBatch=batch
+ $('#resume').hidden=true
+ $('#pause').hidden=!batch[0]
+ drop.disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=true
  try{
   msg.className=''
   for(const [i,file] of batch.entries()){
-   msg.textContent=file?'Sending '+(i+1)+' of '+batch.length+' · '+file.name+'…':'Sending text…'
-   const added=await request(file?'/api?name='+encodeURIComponent(file.name):'/api','POST',file||note.value)
-   sent.add(file?added.responseText:await added.text())
-   if(!file)note.value=''
+   if(file){
+    sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name))
+   }else{
+    msg.textContent='Sending text…'
+    sent.add(await (await request('/api','POST',note.value)).text())
+    note.value=''
+   }
+   retryBatch=batch.slice(i+1)
   }
   msg.textContent=''
- }catch(e){showError(e)}
- finally{progress.hidden=true;drop.disabled=$('#send').disabled=note.disabled=false;files.value='';await refresh()}
+ }catch(e){
+  showError(e)
+  $('#resume').hidden=main.hidden||!retryBatch[0]
+ }finally{
+  progress.hidden=$('#pause').hidden=true
+  drop.disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=false
+  files.value=folder.value=''
+  await refresh()
+ }
+}
+$('#pause').onclick=()=>{paused=true;msg.textContent='Pausing after this block…'}
+$('#resume').onclick=()=>send(retryBatch)
+$('#chooseFolder').hidden=!('webkitdirectory' in folder)
+$('#chooseFolder').onclick=()=>folder.click()
+folder.onchange=async()=>{
+ if(!folder.files.length)return
+ try{await send([await folderArchive([...folder.files])])}catch(e){showError(e)}
 }
 $('#paste').onclick=async()=>{
  if(note.disabled)return
@@ -338,7 +450,9 @@ drop.onclick=()=>files.click()
 files.onchange=()=>send([...files.files])
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')}
 drop.ondragleave=()=>drop.classList.remove('over')
-drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');send([...e.dataTransfer.files])}
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over')
+ if([...e.dataTransfer.items].some(item=>item.webkitGetAsEntry?.()?.isDirectory))return showError(Error('Use Send folder as ZIP to keep nested files together.'))
+ send([...e.dataTransfer.files])}
 const token=new URLSearchParams(location.hash.slice(1)).get('pair')
 if(token){
  history.replaceState(null,'','/')
