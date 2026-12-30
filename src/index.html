@@ -53,7 +53,7 @@ progress{width:100%;accent-color:#214dce}
 <p role="status" id="msg"></p>
 <form hidden>
 <h2>Join your shared inbox</h2>
-<p>Enter the access code shown in the terminal on the computer running HomeDrop.</p>
+<p>Enter the access code shown on the computer running HomeDrop.</p>
 <input aria-label="Access code" placeholder="Access code" autocomplete="off" required maxlength="10" spellcheck="false">
 <button class="primary">Connect</button>
 </form>
@@ -61,7 +61,7 @@ progress{width:100%;accent-color:#214dce}
 <button id="pair">Pair a device</button>
 <dialog aria-labelledby="pair-title">
 <h2 id="pair-title">Scan to join</h2>
-<p>Keep this code private. It works once for two minutes. Verify the certificate against the host terminal.</p>
+<p>Keep this code private. It works once for two minutes. Verify the certificate against the host window.</p>
 <img alt="One-time pairing QR code">
 <button id="close">Close</button>
 </dialog>
@@ -80,7 +80,7 @@ progress{width:100%;accent-color:#214dce}
 Drop files here<small>or click to choose files</small></button>
 <input type="file" multiple hidden>
 <div id="note"><textarea aria-label="Shared text" placeholder="Paste text, a link or a snippet…" maxlength="1048576"></textarea>
-<button id="send" class="primary">Send text</button></div>
+<button id="paste">Paste clipboard</button> <button id="send" class="primary">Send text</button></div>
 </section>
 <div class="row"><h2>Shared inbox</h2>
 <input type="search" aria-label="Search filenames and text previews" placeholder="Search filenames and previews">
@@ -153,13 +153,21 @@ function row(item){
    try{
     const text=await (await request(url)).text()
     content.textContent=text
-    const field=element('textarea',text)
-    field.style.position='fixed'
-    field.style.left='-9999px'
-    document.body.append(field)
-    field.select()
-    let ok
-    try{ok=document.execCommand('copy')}finally{field.remove()}
+    let ok=false
+    if(navigator.clipboard?.writeText){
+     try{
+      await navigator.clipboard.writeText(text)
+      ok=true
+     }catch{}
+    }
+    if(!ok){
+     const field=element('textarea',text)
+     field.style.position='fixed'
+     field.style.left='-9999px'
+     document.body.append(field)
+     field.select()
+     try{ok=document.execCommand('copy')}finally{field.remove()}
+    }
     if(!ok)throw Error('Select the expanded text and copy it manually.')
     copy.textContent='Copied'
     setTimeout(()=>copy.textContent='Copy text',1800)
@@ -242,6 +250,25 @@ async function send(batch){
   msg.textContent=''
  }catch(e){showError(e)}
  finally{progress.hidden=true;drop.disabled=$('#send').disabled=note.disabled=false;files.value='';await refresh()}
+}
+$('#paste').onclick=async()=>{
+ if(note.disabled)return
+ try{
+  const text=await navigator.clipboard.readText()
+  if(!text.trim())throw Error()
+  if(note.disabled)return
+  if(new Blob([text]).size>1048576)return showError(Error('Clipboard text exceeds 1 MiB.'))
+  if(note.value && !confirm('Replace the current draft with clipboard text?'))return
+  note.value=text
+  msg.textContent=''
+ }catch{showError(Error('Paste text into the box with Ctrl+V or Command+V.'))}
+ note.focus()
+}
+note.onkeydown=e=>{
+ if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){
+  e.preventDefault()
+  $('#send').click()
+ }
 }
 $('#send').onclick=()=>note.value.trim()?send([null]):note.focus()
 drop.onclick=()=>files.click()

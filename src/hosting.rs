@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::fs;
 
-pub async fn tls(dir: &Path, ip: &str) -> io::Result<RustlsConfig> {
+pub async fn tls(dir: &Path, ip: &str) -> io::Result<(RustlsConfig, String)> {
     let path = dir.join(format!("tls-{ip}.pem"));
     if !path.try_exists()? {
         let key =
@@ -26,8 +26,10 @@ pub async fn tls(dir: &Path, ip: &str) -> io::Result<RustlsConfig> {
         .map(|b| format!("{b:02X}"))
         .collect::<Vec<_>>()
         .join(":");
-    println!("Verify this SHA-256 certificate fingerprint before connecting\n{fingerprint}");
-    RustlsConfig::from_pem_file(&path, &path).await
+    Ok((
+        RustlsConfig::from_pem_file(&path, &path).await?,
+        fingerprint,
+    ))
 }
 
 async fn cleanup(s: &Share, age: Duration) -> io::Result<()> {

@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+mod desktop;
 mod hosting;
 use axum::{
     Json, Router,
@@ -296,6 +298,17 @@ async fn remove(State(s): State<Share>, Query(q): Query<Key>) -> Result<Status, 
 
 #[tokio::main]
 async fn main() -> io::Result<()> {
+    let args: Vec<_> = std::env::args_os().collect();
+    let bundled =
+        cfg!(target_os = "macos") && std::env::current_exe()?.ends_with("Contents/MacOS/HomeDrop");
+    if bundled || cfg!(windows) || args.iter().any(|a| a == "--desktop") {
+        desktop::run(args.iter().any(|a| a == "--host"))
+    } else {
+        host(None).await
+    }
+}
+
+fn local_ip() -> io::Result<std::net::Ipv4Addr> {
     let socket = UdpSocket::bind("0.0.0.0:0")?;
     socket.connect("192.0.2.1:80")?;
     let IpAddr::V4(ip) = socket.local_addr()?.ip() else {
@@ -304,6 +317,13 @@ async fn main() -> io::Result<()> {
     if !ip.is_private() {
         return Err(io::Error::other("Connect to a private home network first"));
     }
+    Ok(ip)
+}
+
+async fn host(
+    events: Option<std::sync::mpsc::Sender<Result<desktop::Details, String>>>,
+) -> io::Result<()> {
+    let ip = local_ip()?;
     let listener = tokio::net::TcpListener::bind((ip, 8787)).await?;
     let host = listener.local_addr()?.to_string();
     let dir = std::env::home_dir()
@@ -328,12 +348,22 @@ async fn main() -> io::Result<()> {
     if code.len() != 10 || !code.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(io::Error::other("Invalid access code file"));
     }
-    let tls = hosting::tls(&dir, &ip.to_string()).await?;
-    println!(
-        "Open https://{host} on both computers\nAccess code  {code}\nKeep this window open. Press Ctrl+C to stop."
-    );
-    let share = Share::new(dir, code, host);
+    let (tls, fingerprint) = hosting::tls(&dir, &ip.to_string()).await?;
+    let share = Share::new(dir, code.clone(), host.clone());
     hosting::schedule(&share)?;
+    let advertisement = desktop::advertise().await;
+    if let Some(sender) = events {
+        let _ = sender.send(Ok(desktop::Details {
+            url: format!("https://{host}"),
+            code,
+            fingerprint,
+            advertised: advertisement.is_ok(),
+        }));
+    } else {
+        println!(
+            "Verify this SHA-256 certificate fingerprint before connecting\n{fingerprint}\nOpen https://{host} on both computers\nAccess code  {code}\nKeep this window open. Press Ctrl+C to stop."
+        );
+    }
     let app = Router::new()
         .route("/", get(async || Html(include_str!("index.html"))))
         .route("/login", post(login))
@@ -342,9 +372,13 @@ async fn main() -> io::Result<()> {
         .route("/api/item", get(download).delete(remove))
         .layer(middleware::from_fn_with_state(share.clone(), guard))
         .with_state(share);
-    axum_server::from_tcp_rustls(listener.into_std()?, tls)?
+    let result = axum_server::from_tcp_rustls(listener.into_std()?, tls)?
         .serve(app.into_make_service())
-        .await
+        .await;
+    if let Ok(task) = advertisement {
+        task.abort();
+    }
+    result
 }
 
 #[test]

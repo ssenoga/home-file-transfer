@@ -2,7 +2,7 @@
 
 Share files, links and text between devices on your home network. Drop a photo into the browser on your laptop and download it on your desktop, or paste a snippet on one computer and copy it on the other.
 
-One computer runs HomeDrop and stores the shared inbox. This computer is the **host**. Every device, including the host, uses the same browser page to send and receive items. Only the host needs HomeDrop.
+One computer runs HomeDrop and stores the shared inbox. This computer is the **host**. Every device, including the host, uses the same browser page to send and receive items. Only the host needs HomeDrop. Install the desktop app on another computer too if you want it to find nearby hosts automatically.
 
 **Upgrading from HTTP?** Restart the host and update bookmarks to the printed `https://` address. Existing shared files stay in place. Consider rotating your old code using the instructions below.
 
@@ -19,8 +19,12 @@ Get the [latest release](https://github.com/ssenoga/home-file-transfer/releases/
 | Platform | Install and start |
 | --- | --- |
 | Windows x64 | Run the setup EXE and open HomeDrop from the Start menu. |
-| macOS, Intel or Apple silicon | Install the PKG and open HomeDrop.command in Applications. |
-| Ubuntu 22.04+ or Debian 12+, x86-64 | In the download directory, run `sudo apt install ./HomeDrop-Linux-amd64.deb`, then run `homedrop` as your regular user. |
+| macOS, Intel or Apple silicon | Install the PKG and open HomeDrop in Applications. |
+| Ubuntu 22.04+ or Debian 12+, x86-64 | In the download directory, run `sudo apt install ./HomeDrop-Linux-amd64.deb`, then open HomeDrop in your applications menu. |
+
+Open HomeDrop on the computer you want to host from. Choose **Start an inbox**. Keep the desktop window running while sharing. Select **Show** to reveal the access code or **Copy code** to copy it. Choose **Open inbox** to use your browser for transfers.
+
+On another computer, launch HomeDrop and select **Join** under **Nearby inboxes**. Only start a new inbox if you want a separate collection of files. If the list stays empty, open the host's HTTPS link directly in a browser. No desktop app is required on receiving devices.
 
 ### Build from source instead
 
@@ -41,16 +45,16 @@ The first build needs internet access to download dependencies and may take a fe
 In Windows PowerShell, Linux Terminal or macOS Terminal, run the same command.
 
 ```sh
-cargo run --locked
+cargo run --locked -- --desktop
 ```
 
-On macOS, you can also double-click `HomeDrop.command` in the project folder.
+For terminal hosting on Linux and macOS, use `cargo run --locked` or the installed `homedrop` command. On macOS you can also double-click `HomeDrop.command` in the project folder. Pass `--desktop --host` to start the desktop app with hosting enabled immediately.
 
 ## 2. Join the inbox
 
-1. Look in the host terminal for a web address and a 10-character access code. Leave the terminal open.
+1. Look in the host window or terminal for a web address and a 10-character access code. Keep the host running.
 2. Open the **exact address printed by the host**, including `https://` and `:8787`, in a browser on each device. The other device needs no installation.
-3. HomeDrop creates a self-signed certificate for each host IP. If your browser warns, inspect the certificate details and compare its full SHA-256 fingerprint with the one in the host terminal. Stop if you cannot verify a match. The certificate can change when the IP changes.
+3. HomeDrop creates a self-signed certificate for each host IP. If your browser warns, inspect the certificate details and compare its full SHA-256 fingerprint with the one in the host window or terminal. Stop if you cannot verify a match. The certificate can change when the IP changes.
 4. Enter the **same code** on both devices and select **Connect**. Either device can send first.
 
 ### Pair with a camera
@@ -64,6 +68,7 @@ Select **Pair a device** in a connected browser. Scan the QR code on another dev
 | Send files | Drag files onto **Drop files here** or click to choose one or more files. |
 | Receive a file | Select **Download** beside the file in the shared inbox. |
 | Send text or a link | Paste it into the text box and select **Send text**. |
+| Share clipboard text | Select **Paste clipboard**, review the draft, then press Ctrl+Enter or Command+Enter to send. If browser permissions prevent reading, paste manually. HomeDrop never reads the clipboard in the background. |
 | Receive text | Select **Copy text** and paste it where you need it. |
 | Clean up | Select **Remove** to delete the shared copy for everyone. Originals and downloaded copies stay on their devices. |
 
@@ -73,7 +78,7 @@ The inbox refreshes every 2.5 seconds while the page is visible. Each file can b
 
 ## Stop, restart and manage storage
 
-Press **Ctrl+C** in the host terminal to stop sharing. Start the host again as in step 1. Each restart signs out all browsers. Shared items stay on the host until you remove them, so keep an eye on free disk space.
+Quit HomeDrop or press **Ctrl+C** in the host terminal to stop sharing. Start the host again as in step 1. Each restart signs out all browsers. Shared items stay on the host until you remove them, so keep an eye on free disk space.
 
 | Host | Storage folder |
 | --- | --- |
@@ -93,6 +98,8 @@ Cleanup is **off by default**. To permanently delete shared copies older than se
 Use any positive whole number of days. To disable cleanup, stop the host and start it from a fresh terminal without the variable.
 
 ## Troubleshooting
+
+- **No nearby inboxes.** Allow local network access on both computers. Discovery sends a UDP broadcast every five seconds on port 48787. Hosts respond with a fixed HomeDrop message. Discovery does not share your access code or files. Treat results as unverified until you compare the certificate fingerprint. Networks that block broadcast may still support direct HTTPS links.
 
 - **The other device cannot connect.** Check that the host is awake and the server is running. Guest Wi-Fi may block connections between devices. Allow incoming TCP connections on port 8787 from your private network in the host firewall.
 - **The address changed or looks wrong.** Restart HomeDrop after changing networks. A VPN can affect which private IPv4 address HomeDrop selects. Use the newly printed address on both devices and update any bookmarks.

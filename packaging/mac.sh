@@ -5,6 +5,21 @@ root=$(mktemp -d)
 mkdir -p "$root/usr/local/bin" "$root/Applications"
 lipo -create target/aarch64-apple-darwin/release/home-file-transfer target/x86_64-apple-darwin/release/home-file-transfer -output "$root/usr/local/bin/homedrop"
 codesign --force --sign - "$root/usr/local/bin/homedrop"
-printf '%s\n' '#!/bin/sh' 'exec /usr/local/bin/homedrop' > "$root/Applications/HomeDrop.command"
-chmod 755 "$root/Applications/HomeDrop.command"
-pkgbuild --root "$root" --identifier com.github.ssenoga.homedrop --version 0.2.0 --install-location / dist/HomeDrop-macOS-universal.pkg
+app="$root/Applications/HomeDrop.app"
+mkdir -p "$app/Contents/MacOS"
+cp "$root/usr/local/bin/homedrop" "$app/Contents/MacOS/HomeDrop"
+cat > "$app/Contents/Info.plist" <<'END'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.github.ssenoga.homedrop</string>
+<key>CFBundleName</key><string>HomeDrop</string>
+<key>CFBundleExecutable</key><string>HomeDrop</string>
+<key>CFBundleVersion</key><string>0.3.0</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>Find and share HomeDrop inboxes on your private network.</string>
+</dict></plist>
+END
+codesign --force --sign - "$app"
+pkgbuild --root "$root" --identifier com.github.ssenoga.homedrop --version 0.3.0 --install-location / dist/HomeDrop-macOS-universal.pkg
