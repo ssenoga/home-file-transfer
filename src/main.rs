@@ -75,9 +75,19 @@ async fn pair(State(s): State<Share>) -> Result<impl IntoResponse, Status> {
     Ok(([(header::CONTENT_TYPE, "image/svg+xml")], svg))
 }
 
+fn matches_host(req: &Request, expected: &str) -> bool {
+    // HTTP/2 normally carries the host in :authority instead of the Host header.
+    let authority = req.uri().authority().map(|a| a.as_str());
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+    authority.or(host) == Some(expected) && host.is_none_or(|v| v == expected)
+}
+
 async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Response, Status> {
     let h = req.headers();
-    if h.get(header::HOST).is_none_or(|v| v != s.host.as_str()) {
+    if !matches_host(&req, &s.host) {
         return Err(Status::FORBIDDEN);
     }
     if req.method() != Method::GET && !h.contains_key("x-share") {
@@ -86,9 +96,10 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
     if req.uri().path().starts_with("/api") {
         let expected = format!("__Host-home_share={}", s.session);
         if !h
-            .get(header::COOKIE)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.split(';').any(|c| c.trim() == expected))
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .any(|v| v.split(';').any(|c| c.trim() == expected))
         {
             return Err(Status::UNAUTHORIZED);
         }
@@ -420,4 +431,17 @@ fn pairing_is_single_use_and_expires() {
     assert!(!s.accept(&id.to_string()));
     *s.pairing.lock().unwrap() = Some((id, Instant::now() - Duration::from_secs(121)));
     assert!(!s.accept(&id.to_string()));
+}
+
+#[test]
+fn accepts_http2_authority_and_rejects_conflicting_host() {
+    let mut req = Request::builder()
+        .uri("https://example.test:8787/")
+        .body(Body::empty())
+        .unwrap();
+    assert!(matches_host(&req, "example.test:8787"));
+    req.headers_mut()
+        .insert(header::HOST, "other.test".parse().unwrap());
+    assert!(!matches_host(&req, "example.test:8787"));
+    assert!(!matches_host(&req, "other.test"));
 }
