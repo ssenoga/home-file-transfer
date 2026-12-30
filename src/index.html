@@ -22,6 +22,10 @@ input{margin:18px 0}
 form{max-width:410px;margin:10vh auto;background:white;padding:30px;border-radius:18px}
 form p{margin-top:10px}
 #state{margin-left:auto;background:#aef1cb;padding:5px 12px;border-radius:20px;font-size:14px}
+dialog{max-width:min(94vw,390px);border:0;color:inherit;border-radius:16px;text-align:center;padding:24px}
+dialog::backdrop{background:#16296288}
+dialog img{width:100%;display:block}
+#pair{margin-bottom:18px}
 #composer{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:40px}
 #drop{background:#dceaff;border:2px dashed #90ade9;border-radius:18px;font-size:19px;min-height:210px}
 #drop.over{background:#aef1cb}
@@ -54,6 +58,13 @@ progress{width:100%;accent-color:#214dce}
 <button class="primary">Connect</button>
 </form>
 <main hidden>
+<button id="pair">Pair a device</button>
+<dialog aria-labelledby="pair-title">
+<h2 id="pair-title">Scan to join</h2>
+<p>Keep this code private. It works once for two minutes. Verify the certificate against the host terminal.</p>
+<img alt="One-time pairing QR code">
+<button id="close">Close</button>
+</dialog>
 <progress hidden aria-label="File upload"></progress>
 <section id="composer">
 <button id="drop">
@@ -194,9 +205,29 @@ async function refresh(){
   if(main.hidden&&form.hidden){form.hidden=false;showError(e)}
  }finally{loading=false}
 }
-form.onsubmit=async e=>{
+async function connect(code){
+ try{await request('/login','POST',null,code);form.reset();msg.textContent='';await refresh()}
+ catch(e){form.hidden=false;showError(e)}
+}
+form.onsubmit=e=>{
  e.preventDefault()
- try{await request('/login','POST',null,$('input').value.trim().toLowerCase());form.reset();msg.textContent='';await refresh()}catch(e){showError(e)}
+ connect($('input').value.trim().toLowerCase())
+}
+const dialog=$('dialog'),qr=$('dialog img')
+let expiry
+$('#pair').onclick=async()=>{
+ try{
+  const image=await (await request('/api/pair','POST')).blob()
+  qr.src=URL.createObjectURL(image)
+  dialog.showModal()
+  expiry=setTimeout(()=>dialog.close(),120000)
+ }catch(e){showError(e)}
+}
+$('#close').onclick=()=>dialog.close()
+dialog.onclose=()=>{
+ clearTimeout(expiry)
+ URL.revokeObjectURL(qr.src)
+ qr.removeAttribute('src')
 }
 async function send(batch){
  if(drop.disabled)return
@@ -218,7 +249,11 @@ files.onchange=()=>send([...files.files])
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')}
 drop.ondragleave=()=>drop.classList.remove('over')
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');send([...e.dataTransfer.files])}
-refresh()
+const token=new URLSearchParams(location.hash.slice(1)).get('pair')
+if(token){
+ history.replaceState(null,'','/')
+ connect(token)
+}else refresh()
 setInterval(()=>{if(!main.hidden&&!document.hidden)refresh()},2500)
 </script>
 </html>

@@ -1,0 +1,30 @@
+name: Build installers
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - if: runner.os != 'macOS'
+        run: cargo build --release --locked
+      - if: runner.os == 'Linux'
+        run: sh packaging/linux.sh
+      - if: runner.os == 'Windows'
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging/windows.iss'
+      - if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+          sh packaging/mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeDrop-${{ runner.os }}
+          path: dist/*
+          if-no-files-found: error

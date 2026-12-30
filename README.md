@@ -2,13 +2,27 @@
 
 Share files, links and text between devices on your home network. Drop a photo into the browser on your laptop and download it on your desktop, or paste a snippet on one computer and copy it on the other.
 
-One computer runs HomeDrop and stores the shared inbox. This computer is the **host**. Every device, including the host, uses the same browser page to send and receive items. Only the host needs Rust.
+One computer runs HomeDrop and stores the shared inbox. This computer is the **host**. Every device, including the host, uses the same browser page to send and receive items. Only the host needs HomeDrop.
 
-> **Use HomeDrop only on a trusted private network.** HTTP sends the access code and your content without encryption. Anyone who can reach the host and has the code can read, add and remove items. Keep the code private and never forward port 8787 on your router.
+**Upgrading from HTTP?** Restart the host and update bookmarks to the printed `https://` address. Existing shared files stay in place. Consider rotating your old code using the instructions below.
 
-## 1. Set up one host
+> Use a trusted private network. HTTPS encrypts transfers. Verify the host certificate before joining. Everyone with access can read, add and remove items. Keep the code and QR private. Never forward port 8787 on your router.
 
-Choose a Windows, Linux or macOS computer that can stay awake while you share. Connect your devices to the same home network over Wi-Fi or Ethernet.
+## 1. Start one host
+
+Choose a computer that can stay awake. Connect your devices to the same home network over Wi-Fi or Ethernet.
+
+### Download an installer
+
+Get the [latest release](https://github.com/ssenoga/home-file-transfer/releases/latest) on the host. These community builds are unsigned and macOS packages are not notarized. If your operating system blocks a package, use the source instructions below. Compare the file's SHA-256 hash with the release checksums to check for download corruption.
+
+| Platform | Install and start |
+| --- | --- |
+| Windows x64 | Run the setup EXE and open HomeDrop from the Start menu. |
+| macOS, Intel or Apple silicon | Install the PKG and open HomeDrop.command in Applications. |
+| Ubuntu 22.04+ or Debian 12+, x86-64 | In the download directory, run `sudo apt install ./HomeDrop-Linux-amd64.deb`, then run `homedrop` as your regular user. |
+
+### Build from source instead
 
 1. Install [Rust and Cargo](https://rustup.rs/) on the host. Follow the installer prompts for any build tools, then reopen your terminal.
 2. [Download the ZIP](https://github.com/ssenoga/home-file-transfer/archive/refs/heads/main.zip), extract it and open a terminal in the folder containing `Cargo.toml`.
@@ -20,7 +34,7 @@ git clone https://github.com/ssenoga/home-file-transfer.git
 cd home-file-transfer
 ```
 
-## 2. Start HomeDrop on the host
+#### Run from the project folder
 
 The first build needs internet access to download dependencies and may take a few minutes.
 
@@ -32,11 +46,16 @@ cargo run --locked
 
 On macOS, you can also double-click `HomeDrop.command` in the project folder.
 
-## 3. Join the inbox from both devices
+## 2. Join the inbox
 
 1. Look in the host terminal for a web address and a 10-character access code. Leave the terminal open.
-2. Open the **exact address printed by the host**, including `http://` and `:8787`, in a browser on each device. The other device needs no installation.
-3. Enter the **same code** on both devices and select **Connect**. Either device can send first.
+2. Open the **exact address printed by the host**, including `https://` and `:8787`, in a browser on each device. The other device needs no installation.
+3. HomeDrop creates a self-signed certificate for each host IP. If your browser warns, inspect the certificate details and compare its full SHA-256 fingerprint with the one in the host terminal. Stop if you cannot verify a match. The certificate can change when the IP changes.
+4. Enter the **same code** on both devices and select **Connect**. Either device can send first.
+
+### Pair with a camera
+
+Select **Pair a device** in a connected browser. Scan the QR code on another device and verify the certificate as above. Each QR works once for two minutes. Generating another invalidates the previous one. Closing the dialog hides the code but does not revoke it. If scanning fails, use the address and access code.
 
 ## Share files and text
 
@@ -54,14 +73,24 @@ The inbox refreshes every 2.5 seconds while the page is visible. Each file can b
 
 ## Stop, restart and manage storage
 
-Press **Ctrl+C** in the host terminal to stop sharing. Repeat step 2 to start again. Shared items stay on the host until you remove them, so keep an eye on free disk space.
+Press **Ctrl+C** in the host terminal to stop sharing. Start the host again as in step 1. Each restart signs out all browsers. Shared items stay on the host until you remove them, so keep an eye on free disk space.
 
 | Host | Storage folder |
 | --- | --- |
 | Windows | `%USERPROFILE%\.home-file-transfer` |
 | Linux or macOS | `~/.home-file-transfer` |
 
-To revoke access, stop HomeDrop, delete only the file named `code` inside the storage folder and restart. Enter the new code on each device you want to reconnect.
+Keep the storage folder private. It includes the access code and TLS private keys. Files on disk are not encrypted by HomeDrop. To revoke access, stop HomeDrop, delete only the file named `code` inside the storage folder and restart. Enter the new code on each device you want to reconnect.
+
+## Optional automatic cleanup
+
+Cleanup is **off by default**. To permanently delete shared copies older than seven days, including existing items, start the host from a terminal with the setting below. Back up any items you want to keep first. HomeDrop checks at startup and hourly, using each item's last modification time. Originals outside the inbox are unaffected.
+
+- Linux or macOS installed version — `HOMEDROP_KEEP_DAYS=7 homedrop`
+- Windows installed version in PowerShell — run `$env:HOMEDROP_KEEP_DAYS = "7"` then `& "$env:LOCALAPPDATA\Programs\HomeDrop\HomeDrop.exe"`
+- From source — use `HOMEDROP_KEEP_DAYS=7 cargo run --locked` on Linux or macOS. In PowerShell set the variable as above and run `cargo run --locked`.
+
+Use any positive whole number of days. To disable cleanup, stop the host and start it from a fresh terminal without the variable.
 
 ## Troubleshooting
 

@@ -1,3 +1,4 @@
+mod hosting;
 use axum::{
     Json, Router,
     body::Body,
@@ -31,6 +32,47 @@ struct Share {
     host: String,
     code: String,
     revision: Arc<AtomicU64>,
+    session: Uuid,
+    pairing: Arc<std::sync::Mutex<Option<(Uuid, std::time::Instant)>>>,
+}
+
+impl Share {
+    fn new(dir: PathBuf, code: String, host: String) -> Self {
+        Self {
+            dir,
+            code,
+            host,
+            revision: Arc::new(AtomicU64::new(Uuid::new_v4().as_u64_pair().0)),
+            session: Uuid::new_v4(),
+            pairing: Default::default(),
+        }
+    }
+    fn accept(&self, value: &str) -> bool {
+        if value == self.code {
+            return true;
+        }
+        let Ok(token) = Uuid::try_parse(value) else {
+            return false;
+        };
+        let mut pair = self.pairing.lock().unwrap();
+        if pair.is_some_and(|(id, start)| id == token && start.elapsed().as_secs() < 120) {
+            *pair = None;
+            return true;
+        }
+        false
+    }
+}
+
+async fn pair(State(s): State<Share>) -> Result<impl IntoResponse, Status> {
+    let token = Uuid::new_v4();
+    let url = format!("https://{}/#pair={token}", s.host);
+    let svg = qrcode::QrCode::new(url)
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(260, 260)
+        .build();
+    *s.pairing.lock().unwrap() = Some((token, std::time::Instant::now()));
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml")], svg))
 }
 
 async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Response, Status> {
@@ -42,7 +84,7 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
         return Err(Status::FORBIDDEN);
     }
     if req.uri().path().starts_with("/api") {
-        let expected = format!("home_share={}", s.code);
+        let expected = format!("__Host-home_share={}", s.session);
         if !h
             .get(header::COOKIE)
             .and_then(|v| v.to_str().ok())
@@ -55,7 +97,7 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
     let h = res.headers_mut();
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; img-src 'self' blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     Ok(res)
 }
 
@@ -63,14 +105,18 @@ async fn login(
     State(s): State<Share>,
     headers: HeaderMap,
 ) -> Result<[(header::HeaderName, String); 1], Status> {
-    if headers.get("x-share").is_none_or(|v| v != s.code.as_str()) {
+    if !headers
+        .get("x-share")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| s.accept(v))
+    {
         return Err(Status::UNAUTHORIZED);
     }
     Ok([(
         header::SET_COOKIE,
         format!(
-            "home_share={}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000",
-            s.code
+            "__Host-home_share={}; Path=/; Secure; HttpOnly; SameSite=Strict",
+            s.session
         ),
     )])
 }
@@ -271,23 +317,23 @@ async fn main() -> io::Result<()> {
     if code.len() != 10 || !code.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(io::Error::other("Invalid access code file"));
     }
+    let tls = hosting::tls(&dir, &ip.to_string()).await?;
     println!(
-        "Open http://{host} on both computers\nAccess code  {code}\nKeep this window open. Press Ctrl+C to stop."
+        "Open https://{host} on both computers\nAccess code  {code}\nKeep this window open. Press Ctrl+C to stop."
     );
-    let share = Share {
-        dir,
-        code,
-        host,
-        revision: Arc::new(AtomicU64::new(Uuid::new_v4().as_u64_pair().0)),
-    };
+    let share = Share::new(dir, code, host);
+    hosting::schedule(&share)?;
     let app = Router::new()
         .route("/", get(async || Html(include_str!("index.html"))))
         .route("/login", post(login))
+        .route("/api/pair", post(pair))
         .route("/api", get(list).post(upload))
         .route("/api/item", get(download).delete(remove))
         .layer(middleware::from_fn_with_state(share.clone(), guard))
         .with_state(share);
-    axum::serve(listener, app).await
+    axum_server::from_tcp_rustls(listener.into_std()?, tls)?
+        .serve(app.into_make_service())
+        .await
 }
 
 #[test]
@@ -310,12 +356,8 @@ fn only_share_items() {
 #[tokio::test]
 async fn inbox_round_trip() {
     let dir = tempfile::tempdir().unwrap();
-    let s = Share {
-        dir: dir.path().to_owned(),
-        host: String::new(),
-        code: String::new(),
-        revision: Arc::new(AtomicU64::new(1)),
-    };
+    let s = Share::new(dir.path().into(), String::new(), String::new());
+    s.revision.store(1, Ordering::Release);
     let mut headers = HeaderMap::new();
     headers.insert("x-inbox-version", "1".parse().unwrap());
     assert_eq!(
@@ -365,4 +407,17 @@ async fn inbox_round_trip() {
     .await;
     assert_eq!(too_large, Err(Status::PAYLOAD_TOO_LARGE));
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn pairing_is_single_use_and_expires() {
+    use std::time::{Duration, Instant};
+    let s = Share::new(PathBuf::new(), "test".into(), String::new());
+    let id = Uuid::new_v4();
+    *s.pairing.lock().unwrap() = Some((id, Instant::now()));
+    assert!(!s.accept("wrong"));
+    assert!(s.accept(&id.to_string()));
+    assert!(!s.accept(&id.to_string()));
+    *s.pairing.lock().unwrap() = Some((id, Instant::now() - Duration::from_secs(121)));
+    assert!(!s.accept(&id.to_string()));
 }
