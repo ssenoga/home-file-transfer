@@ -2,76 +2,53 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>HomeDrop</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0 auto;padding:6vh 5vw;max-width:1000px;background:#f4f8ff;color:#162962;font:16px/1.5 "Avenir Next","Segoe UI",sans-serif}
-header,article,.row{display:flex;align-items:center;gap:14px}
-h1,h2,p{margin:0}
-h1{font-size:32px;letter-spacing:-1.6px}
-h2{font-size:22px;letter-spacing:-.6px}
-header{margin-bottom:38px}
-small,p{color:#506188}
-button,input,textarea,a,select{font:inherit;color:inherit}
-button,a{display:inline-block;text-decoration:none;cursor:pointer;background:#e5edff;padding:9px 15px;border:0;border-radius:9px;font-weight:600}
-button:hover,a:hover{filter:brightness(.94)}
-button:disabled{opacity:.6}
-.primary{background:#214dce;color:white}
-input,textarea{width:100%;border:1px solid #b7c9eb;border-radius:10px;padding:12px}
-input{margin:18px 0}
-form{max-width:410px;margin:10vh auto;background:white;padding:30px;border-radius:18px}
-form p{margin-top:10px}
-#state{margin-left:auto;background:#aef1cb;padding:5px 12px;border-radius:20px;font-size:14px}
-dialog{max-width:min(94vw,390px);border:0;color:inherit;border-radius:16px;text-align:center;padding:24px}
-dialog::backdrop{background:#16296288}
-dialog img{width:100%;display:block}
-#preview{width:min(92vw,760px);max-width:none;overflow-wrap:anywhere}
-#preview img{max-height:60vh;object-fit:contain}
-#preview pre{max-height:55vh;overflow:auto;text-align:left;white-space:pre-wrap}
-#preview-close{margin-top:14px}
-#kind{background:white;border:1px solid #b7c9eb;padding:12px;border-radius:10px}
-nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:20px}
-nav button{font-size:14px;padding:8px 11px}
-#browser{margin-right:auto}
-#composer{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:40px}
-#drop{background:#dceaff;border:2px dashed #90ade9;border-radius:18px;font-size:19px;min-height:210px}
-#drop.over{background:#aef1cb}
-svg{display:block;margin:0 auto 10px}
-#drop small{display:block;font-weight:400;font-size:15px}
-#note{background:white;border:1px solid #cddaf5;border-radius:18px;padding:14px;text-align:right}
-textarea{resize:vertical;min-height:125px;border:none;display:block;margin-bottom:8px}
-article{padding:19px 0;border-bottom:1px solid #d2def5;flex-wrap:wrap}
-.data{flex:1;min-width:150px;overflow-wrap:anywhere;white-space:pre-wrap;max-height:240px;overflow:auto}
-.data small{display:block;margin-top:5px}
-.remove{background:transparent;color:#854258;padding:8px}
-#msg{overflow-wrap:anywhere}
-#msg.error{color:#92244a}
-progress{width:100%;accent-color:#214dce}
-.row{flex-wrap:wrap;justify-content:space-between}
-[type=search]{max-width:100%;width:295px;margin:0}
-#msg:not(:empty),#empty{padding:16px 0}
-[hidden]{display:none!important}
-@media(max-width:650px){#composer{grid-template-columns:1fr}#drop{min-height:175px}.data{flex-basis:100%}header{gap:8px}h1{font-size:26px}body{padding-top:24px}}
-</style>
+<title>HomeDrop · Shared inbox</title>
+<link rel="stylesheet" href="/inbox.css">
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/></symbol>
+<symbol id="i-rows" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.3M3 12h.3M3 19h.3"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="i-pair" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4v4h-3m-4 0v-1m7-6h-.1"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M3 10 21 3l-7 18-3-8zM11 13 21 3"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></symbol>
+<symbol id="i-paste" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="5" rx="2"/><path d="M8 4H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M8 12h8M8 16h5"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16H3V5a2 2 0 0 1 2-2h11v1"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 16v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="i-drive" viewBox="0 0 24 24"><path d="M2 13 5 5h14l3 8v6H2zM2 13h20M17 16h1"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.4"/><path d="M4 18l5-5 3 3 4-5 5 6"/></symbol>
+<symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h14M5 9h14M5 14h14M5 19h9"/></symbol>
+</svg>
 <header>
-<svg width="44" height="44" viewBox="0 0 44 44" style="margin:0" aria-hidden="true"><rect width="44" height="44" rx="13" fill="#214dce"/><path d="M10 16h23l-6-6M34 28H11l6 6" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/></svg>
-<h1>HomeDrop</h1><span id="state" hidden></span>
+<div class="wrap top">
+<h1><svg width="36" height="36" viewBox="0 0 44 44" aria-hidden="true"><rect width="44" height="44" rx="13" fill="#2956df"/><path d="M10 16h23l-6-6M34 28H11l6 6" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/></svg>HomeDrop</h1>
+<span id="state" hidden></span>
+<nav aria-label="Device options" hidden>
+<button id="pair"><svg class="icon"><use href="#i-pair"/></svg>Pair<span class="wide"> a device</span></button>
+<details id="options">
+<summary title="Device settings" aria-label="Device settings"><svg class="icon"><use href="#i-settings"/></svg></summary>
+<div class="menu"><small id="browser"></small>
+<button id="remember">Remember browser</button>
+<button id="alerts" aria-pressed="false">Enable alerts</button>
+<button id="logout">Sign out</button></div>
+</details>
+</nav>
+</div>
 </header>
-<p role="status" id="msg"></p>
+<div class="wrap">
 <form hidden>
 <h2>Join your shared inbox</h2>
 <p>Enter the access code shown on the computer running HomeDrop.</p>
 <input aria-label="Access code" placeholder="Access code" autocomplete="off" required maxlength="10" spellcheck="false">
 <button class="primary">Connect</button>
 </form>
+<p role="status" id="msg"></p>
 <main hidden>
-<nav aria-label="Device options">
-<small id="browser"></small>
-<button id="remember">Remember browser</button>
-<button id="alerts" aria-pressed="false">Enable alerts</button>
-<button id="pair">Pair a device</button>
-<button id="logout">Sign out</button>
-</nav>
 <dialog id="pair-dialog" aria-labelledby="pair-title">
 <h2 id="pair-title">Scan to join</h2>
 <p>Keep this code private. It works once for two minutes. Verify the certificate against the host window.</p>
@@ -79,48 +56,71 @@ progress{width:100%;accent-color:#214dce}
 <button id="close">Close</button>
 </dialog>
 <dialog id="preview" aria-labelledby="preview-title">
-<h2 id="preview-title"></h2>
+<div class="viewer-bar"><div><h2 id="preview-title"></h2><small id="preview-meta"></small></div>
+<button id="preview-close" class="square" aria-label="Close preview" autofocus><svg class="icon"><use href="#i-close"/></svg></button></div>
+<div id="preview-stage">
 <p id="preview-message" role="status"></p>
 <div id="preview-content"></div>
-<button id="preview-close" autofocus>Close</button>
-</dialog>
-<div class="row" style="margin-bottom:14px">
-<button id="chooseFolder">Send folder as ZIP</button>
-
-<small id="storage"></small>
-<button id="pause" hidden>Pause</button>
-<button id="resume" hidden>Resume</button>
 </div>
-<progress hidden aria-label="File upload"></progress>
-<section id="composer">
+<div class="viewer-bar">
+<div id="gallery-controls"><button id="prev-image" class="square" aria-label="Previous image"><svg class="icon"><use href="#i-prev"/></svg></button><small id="position"></small><button id="next-image" class="square" aria-label="Next image"><svg class="icon"><use href="#i-next"/></svg></button></div>
+<a class="primary" id="preview-download"><svg class="icon"><use href="#i-download"/></svg>Download</a>
+</div>
+</dialog>
+<aside id="composer" aria-label="Send to inbox">
+<h2>Quick share</h2>
+<div id="file-box">
 <button id="drop">
-<svg width="164" height="90" viewBox="0 0 164 90" aria-hidden="true">
-<g stroke="#162962" stroke-width="2.5" stroke-linejoin="round">
-<rect x="4" y="36" width="59" height="39" rx="5" fill="white"/>
-<path fill="#91bafa" d="M1 74h66l-5 6H6z"/>
-<rect x="99" y="32" width="61" height="42" rx="5" fill="#214dce"/>
-<path d="M130 74v7m-12 1h24M33 58Q77 -20 131 55" stroke-dasharray="4 4" fill="none"/>
-<path d="M119 51l13 6 1-14" stroke="#fff" fill="none"/>
-<path fill="#aef1cb" d="M60 16l15-5 8 5 19-6 8 27-39 12z"/>
-</g></svg>
-Drop files here<small>or click to choose files</small></button>
+<svg width="140" height="94" viewBox="0 0 140 94" aria-hidden="true">
+<ellipse cx="70" cy="83" rx="49" ry="5" fill="#d1deff"/>
+<path d="M24 34q0-6 6-6h22l8 8h48q6 0 6 6v38H29z" fill="#2149c8"/>
+<g transform="rotate(-14 53 43)"><rect x="34" y="10" width="43" height="56" rx="5" fill="#fff" stroke="#9db7f8" stroke-width="1.5"/><path d="M43 22h25M43 29h20M43 36h22" stroke="#89a8f4" stroke-width="3" stroke-linecap="round"/></g>
+<g transform="rotate(11 87 39)"><rect x="64" y="14" width="46" height="50" rx="5" fill="#fff" stroke="#a4bbf3"/><rect x="69" y="19" width="36" height="35" rx="2" fill="#a8dcff"/><circle cx="96" cy="28" r="5" fill="#fff2ac"/><path d="M69 46l10-12 13 12 6-5 7 5v8H69z" fill="#45b59c"/></g>
+<path d="M20 44q-1-4 5-4h87q6 0 5 5l-6 32q-1 5-6 5H32q-6 0-7-6z" fill="#416ff4"/>
+<path d="M69 72V51m-9 9 9-9 9 9" stroke="white" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M12 20v10m-5-5h10m108 30v8m-4-4h8" stroke="#7091f2" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
+<strong>Drop files here</strong><span>or choose from your device</span>
+</button>
+<div class="file-actions">
+<button class="primary" id="choose-files">Choose files</button>
+<button id="chooseFolder" title="Send folder as ZIP" aria-label="Send folder as ZIP"><svg class="icon"><use href="#i-folder"/></svg>Folder</button>
+</div>
 <input id="files" type="file" multiple hidden>
 <input type="file" id="folder" webkitdirectory multiple hidden>
-<div id="note"><textarea aria-label="Shared text" placeholder="Paste text, a link or a snippet…" maxlength="1048576"></textarea>
-<button id="paste">Paste clipboard</button> <button id="send" class="primary">Send text</button></div>
-</section>
-<div class="row"><h2>Shared inbox</h2>
-<select id="kind" aria-label="Filter shared items">
-<option value="all">All items</option>
-<option value="files">All files</option>
-<option value="images">Images</option>
-<option value="text">Text notes</option>
-</select>
-<input type="search" aria-label="Search filenames and text previews" placeholder="Search filenames and previews">
 </div>
-<p id="empty">Files and text from either computer will appear here.</p>
-<section id="items"></section>
+<div id="transfer"><progress hidden aria-label="File upload"></progress>
+<button id="pause" hidden>Pause</button><button id="resume" hidden>Resume</button></div>
+<div id="note"><div class="note-title"><h3>Send a note</h3>
+<button id="paste" title="Paste clipboard" aria-label="Paste clipboard"><svg class="icon"><use href="#i-paste"/></svg>Paste</button></div>
+<textarea aria-label="Shared text" placeholder="Type or paste text, a link, or a snippet…" maxlength="1048576"></textarea>
+<div class="send-row"><small id="shortcut">Ctrl + Enter</small><button id="send" class="primary"><svg class="icon"><use href="#i-send"/></svg>Send text</button></div></div>
+<div id="usage"><svg class="icon"><use href="#i-drive"/></svg><small id="storage"></small></div>
+</aside>
+<section id="inbox" aria-label="Shared inbox">
+<div class="heading"><h2>Shared inbox <span id="count" aria-live="polite"></span></h2>
+<label class="search"><svg class="icon"><use href="#i-search"/></svg><input type="search" aria-label="Search filenames and text previews" placeholder="Search your inbox"></label></div>
+<div class="toolbar">
+<div id="kind" role="group" aria-label="Filter shared items">
+<button data-kind="all" aria-pressed="true">All</button>
+<button data-kind="images" aria-pressed="false">Images</button>
+<button data-kind="files" aria-pressed="false">Files</button>
+<button data-kind="text" aria-pressed="false">Notes</button>
+</div>
+<div class="tools">
+<select id="sort" aria-label="Sort inbox"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="size">Largest first</option><option value="name">Name A–Z</option></select>
+<div class="switch" role="group" aria-label="Inbox view">
+<button id="grid-view" aria-label="Grid view" title="Grid view" aria-pressed="true"><svg class="icon"><use href="#i-grid"/></svg></button>
+<button id="list-view" aria-label="List view" title="List view" aria-pressed="false"><svg class="icon"><use href="#i-rows"/></svg></button>
+</div>
+</div>
+</div>
+<div id="empty" hidden><svg class="icon"><use href="#i-folder"/></svg><h3></h3><p></p><button id="clear">Clear filters</button></div>
+<section id="items" class="grid" aria-label="Shared items"></section>
+<div id="pages" hidden><button id="prev-page">Previous</button><span aria-live="polite"></span><button id="next-page">Next</button></div>
+</section>
 </main>
+</div>
 <script>
 const $=s=>document.querySelector(s)
 const form=$('form'),main=$('main'),msg=$('#msg'),state=$('#state'),drop=$('#drop'),files=$('#files'),note=$('textarea')
@@ -138,13 +138,13 @@ function signedOut(discard=false){
  paused=true
  retryBatch=[]
  $('#resume').hidden=true
- main.hidden=state.hidden=true
+ $('nav').hidden=main.hidden=state.hidden=true
  form.hidden=false
  $('#items').replaceChildren()
  $('#browser').textContent=''
  if(dialog.open)dialog.close()
  if(preview.open)preview.close()
- kind.value='all'
+ allItems=matched=[];selected='all';page=0;options.open=false;sort.value='new'
  note.value=search.value=''
  setAlerts(false)
 }
@@ -182,20 +182,64 @@ $('#logout').onclick=async()=>{
  if(note.value&&!confirm('Discard this draft and sign out?'))return
  try{await request('/api/logout','POST');signedOut(true);msg.textContent=''}catch(e){showError(e)}
 }
-function filter(){
+const itemsBox=$('#items'),sort=$('#sort'),options=$('#options')
+const pageSize=24
+let allItems=[],matched=[],page=0,selected='all'
+function render(){
  const query=search.value.trim().toLowerCase()
- const rows=$('#items').children
- let found=false
- for(const row of rows){
-  const matches=kind.value==='all'||row.dataset.kind===kind.value||(kind.value==='files'&&row.dataset.kind==='images')
-  row.hidden=!matches||!row.querySelector('.data').firstChild.textContent.toLowerCase().includes(query)
-  if(!row.hidden)found=true
- }
- $('#empty').hidden=found
- $('#empty').textContent=rows.length?'No matches. Try another search or filter.':'Files and text from any connected device will appear here.'
+ matched=allItems.filter(item=>
+  (selected==='all'||item.kind===selected||(selected==='files'&&item.kind==='images'))&&
+  (!query||item.name.toLowerCase().includes(query)))
+ if(sort.value==='old')matched.reverse()
+ if(sort.value==='size')matched.sort((a,b)=>b.size-a.size)
+ if(sort.value==='name')matched.sort((a,b)=>a.name.localeCompare(b.name))
+ const pages=Math.ceil(matched.length/pageSize)
+ page=Math.max(0,Math.min(page,pages-1))
+ $('#count').textContent=matched.length.toLocaleString()
+ $('#pages').hidden=pages<=1
+ $('#pages span').textContent='Page '+(page+1)+' of '+pages
+ $('#prev-page').disabled=page===0
+ $('#next-page').disabled=page+1>=pages
+ $('#empty').hidden=matched.length>0
+ $('#empty h3').textContent=allItems.length?'No matches':'Your inbox is empty'
+ $('#empty p').textContent=allItems.length?'Try a different name or filter.':'Send a file or note from any connected device.'
+ $('#clear').hidden=!allItems.length
+ const previous=new Map([...itemsBox.children].map(el=>[el.dataset.id,el]))
+ itemsBox.replaceChildren(...matched.slice(page*pageSize,(page+1)*pageSize).map(item=>previous.get(item.id)||row(item)))
+ if(preview.open)updateGallery()
 }
-search.oninput=filter
-kind.onchange=filter
+function filter(){
+ page=0
+ for(const button of kind.children)button.setAttribute('aria-pressed',button.dataset.kind===selected)
+ render()
+}
+search.oninput=sort.onchange=filter
+kind.onclick=e=>{
+ if(!e.target.dataset.kind)return
+ selected=e.target.dataset.kind
+ filter()
+}
+$('#clear').onclick=()=>{search.value='';selected='all';filter();search.focus()}
+function turn(delta){
+ page+=delta
+ render()
+ $('#inbox').scrollIntoView()
+ itemsBox.querySelector('button,a')?.focus({preventScroll:true})
+}
+$('#prev-page').onclick=()=>turn(-1)
+$('#next-page').onclick=()=>turn(1)
+function view(mode){
+ itemsBox.className=mode
+ for(const button of document.querySelectorAll('.switch button'))button.setAttribute('aria-pressed',button.id===mode+'-view')
+ try{localStorage.setItem('inboxView',mode)}catch{}
+}
+$('#grid-view').onclick=()=>view('grid')
+$('#list-view').onclick=()=>view('list')
+try{if(localStorage.getItem('inboxView')==='list')view('list')}catch{}
+document.addEventListener('click',e=>{if(!options.contains(e.target)||e.target.closest('button'))options.open=false})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')options.open=false})
+$('#choose-files').onclick=()=>drop.click()
+if(/Mac/.test(navigator.platform))$('#shortcut').textContent='⌘ + Enter'
 function showError(e){msg.className='error';msg.textContent=e.message}
 async function request(url,method='GET',body,code='1',signal){
  const headers={'X-Share':code}
@@ -308,64 +352,140 @@ function element(tag,text){
  return el
 }
 const preview=$('#preview'),previewContent=$('#preview-content'),previewMessage=$('#preview-message')
-let previewRequest,previewUrl
+const download=$('#preview-download'),prev=$('#prev-image'),next=$('#next-image')
+const dateFormat=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+const itemUrl=item=>'/api/item?id='+encodeURIComponent(item.id)
+const imageUrl=item=>'/api/image?id='+encodeURIComponent(item.id)
+const canView=item=>item.kind==='images'&&item.size<=32*1024**2
+const meta=item=>sizeLabel(item.size)+' · '+dateFormat.format(item.time)
+let current,previewRequest
 $('#preview-close').onclick=()=>preview.close()
 preview.onclose=()=>{
- previewRequest.abort()
- if(previewUrl)URL.revokeObjectURL(previewUrl)
- previewUrl=null
+ previewRequest?.abort()
+ current=null
+ prev.onclick=next.onclick=null
  previewContent.replaceChildren()
+ download.removeAttribute('download')
+ download.removeAttribute('href')
  $('#preview-title').textContent=previewMessage.textContent=''
  if(!main.hidden&&document.activeElement===document.body)search.focus()
 }
-async function showPreview(url,name,size,image){
+function updateGallery(){
+ if(!matched.some(item=>item.id===current.id))return preview.close()
+ const images=matched.filter(canView)
+ const index=images.findIndex(item=>item.id===current.id)
+ $('#gallery-controls').hidden=index<0||images.length<2
+ $('#position').textContent=(index+1)+' / '+images.length
+ prev.disabled=index<=0
+ next.disabled=index<0||index+1>=images.length
+ prev.onclick=()=>showPreview(images[index-1])
+ next.onclick=()=>showPreview(images[index+1])
+}
+preview.onkeydown=e=>{
+ if(e.key==='ArrowLeft'&&!prev.disabled)prev.click()
+ if(e.key==='ArrowRight'&&!next.disabled)next.click()
+}
+async function showPreview(item){
+ previewRequest?.abort()
  previewRequest=new AbortController()
  const {signal}=previewRequest
+ current=item
+ const name=item.kind==='text'?'Text note':item.name
  $('#preview-title').textContent=name
+ $('#preview-meta').textContent=meta(item)
+ download.href=itemUrl(item)
+ download.download=item.kind==='text'?'note.txt':name
+ previewContent.replaceChildren()
  previewMessage.textContent='Loading preview…'
- preview.showModal()
+ if(!preview.open)preview.showModal()
+ updateGallery()
  try{
-  const response=await request(url,'GET',null,'1',signal)
-  if(response.headers.get('Content-Length')!==String(size))throw Error()
-  const bytes=new Uint8Array(await response.arrayBuffer())
-  if(signal.aborted)return
-  if(image){
-   const png=/\.png$/i.test(name)
-   const signature=png?[137,80,78,71,13,10,26,10]:[255,216,255]
-   if(!signature.every((v,i)=>bytes[i]===v))throw Error()
+  if(canView(item)){
    const img=new Image()
    img.alt=name
-   previewUrl=URL.createObjectURL(new Blob([bytes],{type:png?'image/png':'image/jpeg'}))
-   img.src=previewUrl
+   img.src=imageUrl(item)+'&large=true'
+   signal.addEventListener('abort',()=>img.removeAttribute('src'))
    await img.decode()
    if(signal.aborted)return
    previewContent.append(img)
   }else{
-   const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)
+   const response=await request(itemUrl(item),'GET',null,'1',signal)
+   if(response.headers.get('Content-Length')!==String(item.size))throw Error()
+   const text=new TextDecoder('utf-8',{fatal:true}).decode(await response.arrayBuffer())
+   if(signal.aborted)return
    if(text.includes('\0'))throw Error()
    previewContent.append(element('pre',text))
   }
-  previewMessage.textContent=size?'':'This file is empty.'
+  previewMessage.textContent=item.size?'':'This file is empty.'
  }catch{
-  if(!signal.aborted)previewMessage.textContent='Preview unavailable. Close this window and try downloading the file.'
+  if(!signal.aborted)previewMessage.textContent='Preview unavailable. Download the original to open it.'
  }
 }
+function icon(name){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ const use=document.createElementNS(svg.namespaceURI,'use')
+ use.setAttribute('href','#i-'+name)
+ svg.setAttribute('class','icon')
+ svg.setAttribute('aria-hidden','true')
+ svg.append(use)
+ return svg
+}
+function label(el,text){
+ el.title=text
+ el.setAttribute('aria-label',text)
+}
 function row(item){
- const url='/api/item?id='+encodeURIComponent(item.id)
- const isText=item.preview!==null
- const article=element('article',''),data=element('div','')
+ const url=itemUrl(item),isText=item.kind==='text',name=item.name
+ const article=element('article',''),data=element('div',''),info=element('div',''),actions=element('div','')
+ article.dataset.id=item.id
  data.className='data'
- const content=element(isText?'div':'strong',isText?item.preview:item.id.slice(39))
- const image=!isText&&/\.(png|jpe?g)$/i.test(content.textContent)
- article.dataset.kind=isText?'text':image?'images':'files'
- data.append(content,element('small',new Date(item.time).toLocaleString()+'  •  '+sizeLabel(item.size)))
- article.append(data)
+ info.className='info'
+ actions.className='actions'
+ const title=element('strong',isText?name.trim().split('\n')[0]||'Text note':name)
+ title.title=name
+ data.append(title,element('small',meta(item)))
+ const previewable=isText||canView(item)||(/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024)
+ const cover=element(previewable?'button':'div','')
+ cover.className='cover'
+ if(previewable){
+  cover.classList.add('preview')
+  cover.setAttribute('aria-haspopup','dialog')
+  label(cover,'Preview '+(isText?'text note':name))
+  cover.onclick=()=>showPreview(item)
+ }
  if(isText){
-  const copy=element('button','Copy text')
+  cover.classList.add('text')
+  const quote=element('span','Text note'),excerpt=element('span',name)
+  quote.className='quote'
+  quote.prepend(icon('note'))
+  excerpt.className='excerpt'
+  cover.append(quote,excerpt)
+ }else if(canView(item)){
+  const img=new Image()
+  img.loading='lazy'
+  img.decoding='async'
+  img.alt=''
+  img.onerror=()=>{img.remove();label(cover,'Preview unavailable for '+name)}
+  img.src=imageUrl(item)
+  cover.append(icon('image'),img)
+ }else{
+  const ext=name.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase()||'FILE'
+  const paper=element('span',ext)
+  paper.className='paper'
+  cover.classList.add(/^(ZIP|RAR|7Z|GZ|TAR)$/.test(ext)?'archive':ext==='PDF'?'pdf':/^(CSV|XLSX?)$/.test(ext)?'sheet':/^(MP4|MOV|WEBM)$/.test(ext)?'video':'doc')
+  cover.append(paper)
+ }
+ article.append(cover,info)
+ info.append(data,actions)
+ if(isText){
+  const copy=element('button','')
+  copy.className='action'
+  copy.setAttribute('aria-live','polite')
+  label(copy,'Copy text')
+  copy.append(icon('copy'))
   copy.onclick=async()=>{
    try{
     const text=await (await request(url)).text()
-    content.textContent=text
     let ok=false
     if(navigator.clipboard?.writeText){
      try{
@@ -381,38 +501,30 @@ function row(item){
      field.select()
      try{ok=document.execCommand('copy')}finally{field.remove()}
     }
-    if(!ok)throw Error('Select the expanded text and copy it manually.')
-    copy.textContent='Copied'
-    setTimeout(()=>copy.textContent='Copy text',1800)
+    if(!ok)throw Error('Open the note and copy its text manually.')
+    copy.textContent='✓';label(copy,'Copied')
+    setTimeout(()=>{copy.replaceChildren(icon('copy'));label(copy,'Copy text')},1800)
    }catch(e){showError(e)}
   }
-  if(item.size>320){
-   const expand=element('button','Show all')
-   expand.onclick=async()=>{try{content.textContent=await (await request(url)).text();expand.remove()}catch(e){showError(e)}}
-   article.append(expand)
-  }
-  article.append(copy)
+  actions.append(copy)
  }else{
-  const name=content.textContent
-  if(image?item.size<=5*1024**2:/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024){
-   const button=element('button','Preview')
-   button.className='preview'
-   button.setAttribute('aria-haspopup','dialog')
-   button.onclick=()=>showPreview(url,name,item.size,image)
-   article.append(button)
-  }
-  const link=element('a','Download')
+  const link=element('a','')
+  link.className='action'
+  link.append(icon('download'))
+  label(link,'Download '+name)
   link.href=url
-  link.download=item.id.slice(39)
-  article.append(link)
+  link.download=name
+  actions.append(link)
  }
- const remove=element('button','Remove')
+ const remove=element('button','')
+ label(remove,'Remove '+(isText?'text note':name))
+ remove.append(icon('trash'))
  remove.className='remove'
  remove.onclick=async()=>{
   if(!confirm('Remove this shared copy for everyone?'))return
   try{await request(url,'DELETE');await refresh()}catch(e){showError(e)}
  }
- article.append(remove)
+ actions.append(remove)
  return article
 }
 async function refresh(){
@@ -431,15 +543,22 @@ async function refresh(){
    const items=await response.json()
    if(started!==generation||drop.disabled)return
    arrivals(items)
-   $('#items').replaceChildren(...items.map(row))
-   filter()
+   for(const item of items){
+    item.name=item.preview??item.id.slice(39)
+    item.kind=item.preview!==null?'text':/\.(png|jpe?g|webp|gif)$/i.test(item.name)?'images':'files'
+   }
+   allItems=items
+   if(main.hidden)filter()
+   else render()
    version=response.headers.get('X-Inbox-Version')
   }
   form.hidden=true
   if(main.hidden&&draft){note.value=draft;draft=''}
-  main.hidden=state.hidden=false
+  $('nav').hidden=main.hidden=state.hidden=false
+  state.classList.remove('offline')
   state.textContent='Connected'
  }catch(e){
+  state.classList.add('offline')
   state.textContent='Offline'
   if(main.hidden&&form.hidden){form.hidden=false;showError(e)}
  }finally{loading=false}
@@ -474,7 +593,7 @@ async function send(batch){
  retryBatch=batch
  $('#resume').hidden=true
  $('#pause').hidden=!batch[0]
- drop.disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=true
+ drop.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=true
  try{
   msg.className=''
   for(const [i,file] of batch.entries()){
@@ -493,7 +612,7 @@ async function send(batch){
   $('#resume').hidden=main.hidden||!retryBatch[0]
  }finally{
   progress.hidden=$('#pause').hidden=true
-  drop.disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=false
+  drop.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=false
   files.value=folder.value=''
   await refresh()
  }

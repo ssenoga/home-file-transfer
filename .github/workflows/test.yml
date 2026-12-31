@@ -16,7 +16,7 @@ jobs:
       - run: cargo test --locked
       - if: runner.os == 'Linux'
         run: cargo test --locked discovers_local_host -- --ignored
-      - name: Resume an interrupted folder upload in Chromium
+      - name: Test folder upload recovery and inbox previews in Chromium
         if: runner.os == 'Linux'
         timeout-minutes: 8
         run: |

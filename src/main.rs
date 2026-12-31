@@ -2,9 +2,10 @@
 mod access;
 mod desktop;
 mod hosting;
+mod images;
 mod storage;
 use axum::{
-    Json, Router,
+    Router,
     body::Body,
     extract::{Query, Request, State},
     http::{HeaderMap, Method, StatusCode as Status, header},
@@ -23,10 +24,7 @@ use std::{
     },
     time::UNIX_EPOCH,
 };
-use tokio::{
-    fs,
-    io::{AsyncReadExt, AsyncWriteExt},
-};
+use tokio::{fs, io::AsyncWriteExt};
 
 use uuid::Uuid;
 
@@ -36,6 +34,8 @@ struct Share {
     host: String,
     access: Arc<std::sync::Mutex<access::Access>>,
     revision: Arc<AtomicU64>,
+    thumbnails: Arc<images::Thumbnails>,
+    listing: Arc<tokio::sync::Mutex<Option<(u64, axum::body::Bytes)>>>,
     storage: Arc<std::sync::Mutex<storage::Storage>>,
 }
 
@@ -49,6 +49,8 @@ impl Share {
             })),
             host,
             storage: Default::default(),
+            thumbnails: Default::default(),
+            listing: Default::default(),
             revision: Arc::new(AtomicU64::new(Uuid::new_v4().as_u64_pair().0)),
         }
     }
@@ -158,7 +160,7 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
     }
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     Ok(res)
 }
 
@@ -216,36 +218,60 @@ async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, St
     {
         return Ok(Status::NO_CONTENT.into_response());
     }
-    let mut entries = fs::read_dir(s.dir).await.map_err(disk)?;
+    let mut listing = s.listing.lock().await;
+    let current = s.revision.load(Ordering::Acquire);
+    if listing.as_ref().is_none_or(|(rev, _)| *rev != current) {
+        let bytes = tokio::task::spawn_blocking(move || read_inbox(&s.dir))
+            .await
+            .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+            .map_err(disk)?;
+        *listing = Some((current, bytes.into()));
+    }
+    let (rev, data) = listing.as_ref().unwrap();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json".to_owned()),
+            (
+                header::HeaderName::from_static("x-inbox-version"),
+                rev.to_string(),
+            ),
+        ],
+        data.clone(),
+    )
+        .into_response())
+}
+
+fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<u8>> {
+    use std::{fs, io::Read};
     let mut items = vec![];
-    while let Some(entry) = entries.next_entry().await.map_err(disk)? {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
         let Some(id) = entry
             .file_name()
             .to_str()
+            .filter(|name| valid(name))
             .map(String::from)
-            .filter(|id| valid(id))
         else {
             continue;
         };
-        if !entry.file_type().await.map_err(disk)?.is_file() {
+        let meta = match entry.metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            result => result?,
+        };
+        if !meta.is_file() {
             continue;
         }
-        let meta = entry.metadata().await.map_err(disk)?;
         let time = meta
-            .modified()
-            .map_err(disk)?
+            .modified()?
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        let preview = if id.ends_with("-t") && id.len() == 38 {
+        let preview = if id.len() == 38 {
             let mut buf = Vec::new();
-            fs::File::open(entry.path())
-                .await
-                .map_err(disk)?
-                .take(320)
-                .read_to_end(&mut buf)
-                .await
-                .map_err(disk)?;
+            match fs::File::open(entry.path()) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                result => result?.take(320).read_to_end(&mut buf)?,
+            };
             let end = std::str::from_utf8(&buf).map_or_else(|e| e.valid_up_to(), str::len);
             Some(String::from_utf8_lossy(&buf[..end]).into_owned())
         } else {
@@ -259,7 +285,7 @@ async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, St
         });
     }
     items.sort_by(|a, b| (b.time, &b.id).cmp(&(a.time, &a.id)));
-    Ok(([("x-inbox-version", revision)], Json(items)).into_response())
+    Ok(serde_json::to_vec(&items)?)
 }
 
 #[derive(Deserialize)]
@@ -457,6 +483,15 @@ async fn host(
     let app = Router::new()
         .route("/", get(async || Html(include_str!("index.html"))))
         .route(
+            "/inbox.css",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("inbox.css"),
+                )
+            }),
+        )
+        .route(
             "/client-zip.js",
             get(async || {
                 (
@@ -476,6 +511,7 @@ async fn host(
         .route("/api/remember", post(remember))
         .route("/api/logout", post(logout))
         .route("/api", get(list).post(upload))
+        .route("/api/image", get(images::preview))
         .route("/api/item", get(download).delete(remove))
         .layer(middleware::from_fn_with_state(share.clone(), guard))
         .with_state(share);

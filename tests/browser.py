@@ -49,6 +49,58 @@ def check_resume(page, home):
             assert archive.read(file.relative_to(home).as_posix()) == file.read_bytes()
 
 
+def check_inbox(page, url):
+    import base64
+
+    requests = []
+    page.on("request", lambda req: requests.append(req.url))
+    data = page.evaluate("document.createElement('canvas').toDataURL()")
+    png = base64.b64decode(data.split(",")[1])
+
+    def share(body, suffix=""):
+        response = page.request.post(url + "/api" + suffix, data=body, headers={"X-Share": "1"})
+        assert response.status == 201
+
+    for i in range(25):
+        share(f"<b>Note {i}</b>")
+    share(b"<svg/>", "?name=broken.png")
+    for name in ["A.png", "B.png"]:
+        share(png, "?name=" + name)
+    page.reload()
+    page.wait_for_selector("article img")
+    assert page.locator("article").count() == 24
+    page.click("#next-page")
+    assert page.locator("article").count() == 5
+    page.click("#prev-page")
+    page.click('[data-kind="images"]')
+    page.select_option("#sort", "name")
+    assert page.locator("article").count() == 3
+    page.click('[aria-label="Preview A.png"]')
+    page.wait_for_selector("#preview img")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_selector("#preview img")
+    assert page.inner_text("#preview-title") == "B.png"
+    assert not any("/api/item?" in u for u in requests)
+    with page.expect_download() as download:
+        page.click("#preview-download")
+    assert download.value.path().read_bytes() == png
+    page.keyboard.press("ArrowRight")
+    page.wait_for_selector("#preview-message:text('Preview unavailable')")
+    page.keyboard.press("Escape")
+    page.click('[data-kind="text"]')
+    page.fill('[type="search"]', "Note 24")
+    page.click("article .cover")
+    assert page.inner_text("#preview pre") == "<b>Note 24</b>"
+    page.keyboard.press("Escape")
+    page.fill('[type="search"]', "nonexistent")
+    page.click("#clear")
+    for width in (320, 390, 768, 1024, 1440):
+        page.set_viewport_size({"width": width, "height": 800})
+        for mode in ("list", "grid"):
+            page.click(f"#{mode}-view")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, mode)
+
+
 def run(server, home, loopback):
     lines = server.stdout
     if not next(lines).startswith("Verify "):
@@ -71,6 +123,7 @@ def run(server, home, loopback):
         page.click("form button")
         page.wait_for_selector("main")
         check_resume(page, home)
+        check_inbox(page, url)
 
 
 parser = argparse.ArgumentParser(description=__doc__)

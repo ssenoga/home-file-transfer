@@ -10,7 +10,9 @@ One computer runs HomeDrop and stores the shared inbox. This computer is the **h
 
 > Use a trusted private network. HTTPS encrypts transfers. Verify the host certificate before joining. Everyone with access can read, add and remove items. Keep the code and QR private. Never forward port 8787 on your router.
 
-![Sample inbox with a shared folder and note](docs/inbox.png)
+![Sample inbox with image thumbnails, documents and a note](docs/inbox.png)
+
+Sample photography from [Unsplash](https://unsplash.com/license).
 
 ## 1. Start one host
 
@@ -67,7 +69,7 @@ Select **Pair a device** in a connected browser. Scan the QR code on another dev
 
 ## Remember or revoke a browser
 
-Each browser has an eight-character ID shown above its inbox. On a private computer, select **Remember browser** and give it a name to keep access for 30 days at the same host address. Temporary sessions expire after 24 hours or when the host restarts. Choose **Sign out** to forget this browser immediately.
+Open **Device settings** beside **Pair a device** to see the eight-character browser ID, manage alerts or sign out. On a private computer, select **Remember browser** and give it a name to keep access for 30 days at the same host address. Temporary sessions expire after 24 hours or when the host restarts. Choose **Sign out** to forget this browser immediately.
 
 In the host desktop window, open **Manage devices**. Match the ID, select **Revoke**, then **Confirm revoke**. HomeDrop rejects future requests from that session, changes the shared access code and invalidates pending QR codes. Other sessions stay connected. Use **Show** to see the new code. Revocation cannot erase previously received copies. If a computer has multiple browser profiles, revoke each affected ID.
 
@@ -83,20 +85,24 @@ Both features start off. Startup uses your desktop session, so you do not need t
 | To do this | On either device |
 | --- | --- |
 | Send files | Drag files onto **Drop files here** or click to choose one or more files. |
-| Send a folder | Choose **Send folder as ZIP** and select a folder. Nested file paths are preserved. The browser omits empty directories. |
-| Receive a file | Select **Download** beside the file in the shared inbox. |
+| Send a folder | Choose **Folder** and select a folder. Nested file paths are preserved. The browser omits empty directories. |
+| Receive a file | Select the download arrow beside the file in the shared inbox. |
 | Send text or a link | Paste it into the text box and select **Send text**. |
-| Share clipboard text | Select **Paste clipboard**, review the draft, then press Ctrl+Enter or Command+Enter to send. If browser permissions prevent reading, paste manually. HomeDrop never reads the clipboard in the background. |
+| Share clipboard text | Select **Paste**, review the draft, then press Ctrl+Enter or Command+Enter to send. If browser permissions prevent reading, paste manually. HomeDrop never reads the clipboard in the background. |
 | Receive text | Select **Copy text** and paste it where you need it. |
-| Clean up | Select **Remove** to delete the shared copy for everyone. Originals and downloaded copies stay on their devices. |
+| Clean up | Select the trash icon and confirm to delete the shared copy for everyone. Originals and downloaded copies stay on their devices. |
 
-Watch the progress bar for each file in a batch. Use the search box to filter filenames and text previews as you type. For longer notes, select **Show all** to read beyond the first 320 bytes.
+Watch the progress bar for each file in a batch. Use the search box to filter filenames and text previews as you type. For longer notes, open the note to read beyond the first 320 bytes.
 
 The inbox refreshes every 2.5 seconds while the page is visible or alerts are enabled. Each file can be up to 8 GiB, with a filename of up to 216 UTF-8 bytes. Each text entry can be up to 1 MiB.
 
 ### Find and preview items
 
-Combine search with **All files**, **Images** or **Text notes**. Select **Preview** to view a PNG or JPEG up to 5 MiB or a UTF-8 TXT, Markdown, CSV or log file up to 256 KiB. Text appears literally. Previewing fetches that file from the host only when you ask. HTML, SVG and PDF files remain download-only.
+Use **Images** for a gallery, **Files** for all attachments or **Notes** for shared text. Search covers every page. Sort by date, size or name, and switch between grid and list views. The browser remembers the view. Each page holds up to 24 items.
+
+Select an image for a larger view. Move through matching images with the arrows or your keyboard, press Escape to close, or select **Download** for the original. HomeDrop generates still previews on the host for JPEG, PNG, GIF and WebP files up to 32 MiB, 48 megapixels and 16,384 pixels per side, subject to decoder memory limits. Thumbnails are up to 420 pixels on the long side and larger previews up to 1,920. The host caches thumbnails in memory. Unsupported files remain downloadable.
+
+Open a note or a UTF-8 TXT, Markdown, CSV or log file up to 256 KiB to read it as plain text. HTML, SVG and PDF files remain download-only.
 
 If your session expires with an unsent draft, reconnect in the same tab to recover it. Closing or reloading the tab clears the draft. Signing out also clears it.
 
