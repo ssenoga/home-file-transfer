@@ -67,6 +67,13 @@
 <a class="primary" id="preview-download"><svg class="icon"><use href="#i-download"/></svg>Download</a>
 </div>
 </dialog>
+<dialog id="screenshot" aria-labelledby="shot-title">
+<h2 id="shot-title">Share this image?</h2>
+<img alt="Pasted image preview">
+<p id="shot-size"></p>
+<button id="cancel-shot" autofocus>Cancel</button>
+<button id="send-shot" class="primary">Send image</button>
+</dialog>
 <aside id="composer" aria-label="Send to inbox">
 <h2>Quick share</h2>
 <div id="file-box">
@@ -80,7 +87,7 @@
 <path d="M69 72V51m-9 9 9-9 9 9" stroke="white" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M12 20v10m-5-5h10m108 30v8m-4-4h8" stroke="#7091f2" stroke-width="2.5" stroke-linecap="round"/>
 </svg>
-<strong>Drop files here</strong><span>or choose from your device</span>
+<strong>Drop files or paste an image</strong><span>or choose from your device</span>
 </button>
 <div class="file-actions">
 <button class="primary" id="choose-files">Choose files</button>
@@ -108,12 +115,19 @@
 <button data-kind="text" aria-pressed="false">Notes</button>
 </div>
 <div class="tools">
+<button id="select-files" aria-pressed="false" title="Select files for a ZIP download">Select</button>
 <select id="sort" aria-label="Sort inbox"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="size">Largest first</option><option value="name">Name A–Z</option></select>
 <div class="switch" role="group" aria-label="Inbox view">
 <button id="grid-view" aria-label="Grid view" title="Grid view" aria-pressed="true"><svg class="icon"><use href="#i-grid"/></svg></button>
 <button id="list-view" aria-label="List view" title="List view" aria-pressed="false"><svg class="icon"><use href="#i-rows"/></svg></button>
 </div>
 </div>
+</div>
+<button class="primary" id="arrived" aria-live="polite" hidden></button>
+<div id="batch" hidden>
+<span id="selection-size" role="status"></span>
+<button id="clear-selection">Cancel</button>
+<button id="download-zip" disabled class="primary">Download ZIP</button>
 </div>
 <div id="empty" hidden><svg class="icon"><use href="#i-folder"/></svg><h3></h3><p></p><button id="clear">Clear filters</button></div>
 <section id="items" class="grid" aria-label="Shared items"></section>
@@ -133,7 +147,12 @@ function signedOut(discard=false){
  else if(!main.hidden)draft=note.value
  generation++
  version=''
- known=null
+ known=pending=null
+ arrived.hidden=true
+ freshIds.clear()
+ zipRequest?.abort()
+ selection(false)
+ if(screenshot.open)screenshot.close()
  sent.clear()
  paused=true
  retryBatch=[]
@@ -161,10 +180,50 @@ $('#alerts').onclick=async()=>{
   if(!main.hidden)setAlerts(true)
  }catch{showError(Error('Allow notifications for HomeDrop in your browser settings.'))}
 }
+const arrived=$('#arrived'),freshIds=new Set()
+let pending=null
+function showItems(items,reset=false){
+ pending=null
+ arrived.hidden=true
+ allItems=items
+ try{localStorage.setItem('inboxSeen',String(items[0]?.time||0))}catch{}
+ if(main.hidden||reset)filter()
+ else render()
+}
+arrived.onclick=()=>{
+ selected='all'
+ sort.value='new'
+ search.value=''
+ showItems(pending,true)
+ $('#inbox').scrollIntoView()
+}
 function arrivals(items){
- const fresh=known&&items.some(item=>!known.has(item.id)&&!sent.has(item.id.slice(0,36)))
+ let seen=null
+ try{seen=localStorage.getItem('inboxSeen')}catch{}
+ let fresh=false
+ for(const item of items){
+  const isNew=known ? !known.has(item.id) : seen!==null&&item.time>Number(seen)
+  if(isNew&&!sent.has(item.id.slice(0,36))){
+   freshIds.add(item.id)
+   fresh=true
+  }
+ }
  known=new Set(items.map(item=>item.id))
+ for(const id of freshIds)if(!known.has(id))freshIds.delete(id)
+ for(const id of chosen.keys())if(!known.has(id))chosen.delete(id)
+ selectionSummary()
  sent.clear()
+ const visible=new Set(allItems.map(item=>item.id))
+ const waiting=items.filter(item=>freshIds.has(item.id)&&!visible.has(item.id)).length
+ if(waiting&&!main.hidden&&(pending||page||scrollY>150||!batch.hidden||preview.open||search.value||selected!=='all'||sort.value!=='new')){
+  pending=items
+  arrived.textContent='Show '+waiting+(waiting===1?' new item':' new items')
+  arrived.hidden=false
+  if(allItems.some(item=>!known.has(item.id))){
+   allItems=allItems.filter(item=>known.has(item.id))
+   render()
+  }
+ }else showItems(items)
  if(alerts&&fresh){
   try{
    const n=new Notification('HomeDrop',{body:'New items in your shared inbox.',tag:'homedrop'})
@@ -229,7 +288,8 @@ function turn(delta){
 $('#prev-page').onclick=()=>turn(-1)
 $('#next-page').onclick=()=>turn(1)
 function view(mode){
- itemsBox.className=mode
+ itemsBox.classList.remove('grid','list')
+ itemsBox.classList.add(mode)
  for(const button of document.querySelectorAll('.switch button'))button.setAttribute('aria-pressed',button.id===mode+'-view')
  try{localStorage.setItem('inboxView',mode)}catch{}
 }
@@ -261,6 +321,93 @@ let paused=false,retryBatch=[]
 function sizeLabel(bytes){
  const unit=bytes>=1024**3?3:bytes>=1024**2?2:bytes>=1024?1:0
  return (bytes/1024**unit).toLocaleString(undefined,{maximumFractionDigits:2})+' '+['B','KiB','MiB','GiB'][unit]
+}
+const screenshot=$('#screenshot'),shot=screenshot.querySelector('img')
+document.addEventListener('paste',e=>{
+ if(main.hidden||drop.disabled||document.querySelector('dialog[open]'))return
+ const file=[...e.clipboardData.files].find(f=>/^image\/(png|jpeg|webp|gif)$/.test(f.type))
+ if(!file)return
+ e.preventDefault()
+ const ext=file.type.split('/')[1]
+ const pastedImage=new File([file],'Screenshot '+new Date().toISOString().slice(0,19).replaceAll(':','-')+'.'+ext,{type:file.type})
+ if(shot.src)URL.revokeObjectURL(shot.src)
+ const url=URL.createObjectURL(file)
+ shot.src=url
+ $('#shot-size').textContent=sizeLabel(file.size)
+ $('#send-shot').onclick=()=>{
+  screenshot.close()
+  send([pastedImage])
+ }
+ screenshot.onclose=()=>{
+  if(screenshot.open)return
+  URL.revokeObjectURL(url)
+  shot.removeAttribute('src')
+  $('#send-shot').onclick=null
+  screenshot.onclose=null
+ }
+ screenshot.showModal()
+})
+$('#cancel-shot').onclick=()=>screenshot.close()
+
+const chosen=new Map(),batch=$('#batch'),zipButton=$('#download-zip'),selectFiles=$('#select-files')
+let zipRequest
+function selection(active){
+ if(!active){
+  chosen.clear()
+  for(const box of itemsBox.querySelectorAll('.pick'))box.checked=false
+ }
+ itemsBox.classList.toggle('selecting',active)
+ batch.hidden=!active
+ selectFiles.setAttribute('aria-pressed',active)
+ selectFiles.textContent=active?'Done':'Select'
+ selectionSummary()
+}
+function selectionSummary(){
+ const size=[...chosen.values()].reduce((n,item)=>n+item.size,0)
+ const large=size>256*1024**2
+ $('#selection-size').textContent=chosen.size+' selected · '+sizeLabel(size)+(large?' · Choose up to 256 MiB':'')
+ zipButton.disabled=!chosen.size||large||!!zipRequest
+}
+selectFiles.onclick=()=>selection(batch.hidden)
+$('#clear-selection').onclick=()=>selection(false)
+async function* entries(files,signal){
+ const names=new Set()
+ for(const item of files){
+  const response=await request(itemUrl(item),'GET',null,'1',signal)
+  if(response.headers.get('Content-Length')!==String(item.size))throw Error('File changed. Select the files again.')
+  const base=item.name.replace(/[<>:"|?*]/g,'_').replace(/[. ]+$/,'')||'file'
+  let name=base
+  for(let i=2;names.has(name.toLowerCase());i++)name=i+'-'+base
+  names.add(name.toLowerCase())
+  yield {name,input:response.body,size:item.size,lastModified:item.time}
+ }
+}
+zipButton.onclick=async()=>{
+ const files=[...chosen.values()]
+ for(const box of itemsBox.querySelectorAll('.pick'))box.disabled=true
+ zipRequest=new AbortController()
+ const {signal}=zipRequest
+ zipButton.disabled=selectFiles.disabled=$('#clear-selection').disabled=true
+ zipButton.textContent='Preparing…'
+ try{
+  const {downloadZip}=await import('/client-zip.js')
+  const blob=await downloadZip(entries(files,signal)).blob()
+  if(signal.aborted)return
+  const link=document.createElement('a')
+  link.download='HomeDrop.zip'
+  link.href=URL.createObjectURL(blob)
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),60000)
+  selection(false)
+ }catch(e){
+  if(!signal.aborted)$('#selection-size').textContent='ZIP failed. '+e.message
+ }finally{
+  for(const box of itemsBox.querySelectorAll('.pick'))box.disabled=false
+  zipRequest=null
+  zipButton.textContent='Download ZIP'
+  selectFiles.disabled=$('#clear-selection').disabled=false
+  zipButton.disabled=!chosen.size
+ }
 }
 async function folderArchive(selected){
  const {makeZip,predictLength}=await import('/client-zip.js')
@@ -438,6 +585,21 @@ function row(item){
  const url=itemUrl(item),isText=item.kind==='text',name=item.name
  const article=element('article',''),data=element('div',''),info=element('div',''),actions=element('div','')
  article.dataset.id=item.id
+ article.classList.toggle('fresh',freshIds.has(item.id))
+ if(!isText){
+  const box=document.createElement('input')
+  box.type='checkbox'
+  box.className='pick'
+  box.disabled=!!zipRequest
+  box.checked=chosen.has(item.id)
+  label(box,'Select '+name)
+  box.onchange=()=>{
+   if(box.checked)chosen.set(item.id,item)
+   else chosen.delete(item.id)
+   selectionSummary()
+  }
+  article.append(box)
+ }
  data.className='data'
  info.className='info'
  actions.className='actions'
@@ -542,14 +704,11 @@ async function refresh(){
   if(response.status!==204){
    const items=await response.json()
    if(started!==generation||drop.disabled)return
-   arrivals(items)
    for(const item of items){
     item.name=item.preview??item.id.slice(39)
     item.kind=item.preview!==null?'text':/\.(png|jpe?g|webp|gif)$/i.test(item.name)?'images':'files'
    }
-   allItems=items
-   if(main.hidden)filter()
-   else render()
+   arrivals(items)
    version=response.headers.get('X-Inbox-Version')
   }
   form.hidden=true
@@ -592,12 +751,12 @@ async function send(batch){
  paused=false
  retryBatch=batch
  $('#resume').hidden=true
- $('#pause').hidden=!batch[0]
+ $('#pause').hidden=batch[0]===note
  drop.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=true
  try{
   msg.className=''
   for(const [i,file] of batch.entries()){
-   if(file){
+   if(file!==note){
     sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name))
    }else{
     msg.textContent='Sending text…'
@@ -609,7 +768,7 @@ async function send(batch){
   msg.textContent=''
  }catch(e){
   showError(e)
-  $('#resume').hidden=main.hidden||!retryBatch[0]
+  $('#resume').hidden=main.hidden||!retryBatch[0]||retryBatch[0]===note
  }finally{
   progress.hidden=$('#pause').hidden=true
   drop.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=false
@@ -644,7 +803,7 @@ note.onkeydown=e=>{
   $('#send').click()
  }
 }
-$('#send').onclick=()=>note.value.trim()?send([null]):note.focus()
+$('#send').onclick=()=>note.value.trim()?send([note]):note.focus()
 drop.onclick=()=>files.click()
 files.onchange=()=>send([...files.files])
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')}

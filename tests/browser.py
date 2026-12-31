@@ -69,6 +69,7 @@ def check_inbox(page, url):
     page.reload()
     page.wait_for_selector("article img")
     assert page.locator("article").count() == 24
+    assert page.locator("article.fresh").count() == 24
     page.click("#next-page")
     assert page.locator("article").count() == 5
     page.click("#prev-page")
@@ -99,6 +100,57 @@ def check_inbox(page, url):
         for mode in ("list", "grid"):
             page.click(f"#{mode}-view")
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, mode)
+
+    # A short window must still expose the bottom of the sticky panel.
+    page.set_viewport_size({"width": 1200, "height": 540})
+    page.evaluate("window.scrollTo(0, 660)")
+    panel = page.locator("#composer")
+    assert panel.bounding_box()["y"] == 16
+    page.locator("#send").scroll_into_view_if_needed()
+    assert page.locator("#send").bounding_box()["y"] < 530
+    first = page.locator("article").first.get_attribute("data-id")
+    share(png, "?name=A.png")
+    page.wait_for_selector("#arrived")
+    assert page.locator("article").first.get_attribute("data-id") == first
+    page.click("#arrived")
+    assert page.locator("article").first.locator("strong").inner_text() == "A.png"
+    page.click("#select-files")
+    page.locator('.pick[title="Select A.png"]').first.check()
+    page.click("#next-page")
+    page.locator(".pick").first.check()
+    page.click("#prev-page")
+    assert page.locator(".pick:checked").count() == 1
+    page.locator('.pick[title="Select A.png"]').last.check()
+    with page.expect_download(timeout=6000) as archive:
+        page.click("#download-zip")
+    with ZipFile(archive.value.path()) as files:
+        assert len(files.namelist()) == 3
+        assert files.read("A.png") == files.read("2-A.png") == png
+
+    page.fill("textarea", "keep my draft")
+    paste = """async data=>{
+        const clip=new DataTransfer()
+        clip.items.add(new File([Uint8Array.from(atob(data.split(',')[1]),c=>c.charCodeAt(0))],'image.png',{type:'image/png'}))
+        document.querySelector('textarea').dispatchEvent(new ClipboardEvent('paste',{clipboardData:clip,bubbles:true}))
+    }"""
+    page.evaluate(paste, data)
+    page.click("#cancel-shot")
+    assert page.input_value("textarea") == "keep my draft"
+    assert page.locator("#count").inner_text() == "30"
+    page.evaluate(paste, data)
+    page.click("#send-shot")
+    page.wait_for_selector('article strong:text("Screenshot")')
+    assert page.input_value("textarea") == "keep my draft"
+    with page.expect_download() as original:
+        page.locator('article:has(strong:text("Screenshot")) a').click()
+    assert original.value.path().read_bytes() == png
+    assert not page.locator("article.fresh strong:text('Screenshot')").count()
+    page.click("#send")
+    page.wait_for_selector("article strong:text('keep my draft')")
+    assert not page.input_value("textarea")
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.evaluate("window.scrollTo(0, 900)")
+    assert panel.bounding_box()["y"] < 0
 
 
 def run(server, home, loopback):

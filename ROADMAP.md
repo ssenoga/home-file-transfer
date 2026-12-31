@@ -1,14 +1,14 @@
 # HomeDrop ideas
 
-Brainstorm after [v0.6.0](README.md). These are proposals, open for discussion. The goal is to make moving something between devices as easy on the thousandth transfer as on the first.
+Brainstorm after [v0.6.0](README.md). The first three ideas are being tested on the development branch. The remaining ideas are open for discussion. The goal is to make moving something between devices as easy on the thousandth transfer as on the first.
 
-## Try first
+## In development
 
 | Idea | How it would work | What to watch for |
 | --- | --- | --- |
 | Paste a screenshot | Take a screenshot, paste it into Quick share, review the thumbnail and press Send. | Read only on an explicit paste. Keep existing text drafts and let the user cancel. |
-| New since last visit | Show a divider above previously seen items and a **Show new** button when files arrive mid-scroll. | Track the last visit per browser. Keep the current page steady while browsing or selecting. |
-| Download selected | Pick several photos or files across pages and download one ZIP. Show the count and total size before starting. | Handle duplicate filenames and missing items. Stream large archives to avoid loading them into memory. |
+| New since last visit | Show a badge on new arrivals and a **Show new** button when files arrive mid-scroll. | Track the last visit per browser. Keep the current page steady while browsing or selecting. |
+| Download selected | Pick several photos or files across pages and download one ZIP. Show the count and total size before starting. | Handle duplicate filenames and missing items. The first version caps selection at 256 MiB. Explore streaming larger archives directly to disk. |
 
 **First experiment** — Send three screenshots from a laptop to a second computer without saving or naming files first. Check that canceling one sends nothing, ordinary text paste still works, and the other two arrive at their original resolution. If this solves the daily friction, follow with batch download on the receiving side.
 

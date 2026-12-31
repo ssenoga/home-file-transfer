@@ -82,6 +82,16 @@ Both features start off. Startup uses your desktop session, so you do not need t
 
 ## Share files and text
 
+### On the development branch
+
+Quick share stays visible beside the inbox as you scroll on desktop. On smaller screens it scrolls with the page.
+
+- **Paste an image** with Ctrl+V or Command+V in the inbox. Review the image and choose **Send image** or **Cancel**. Your text draft stays in place. The **Paste** button in the note editor is for text.
+- **Select** files across pages, then choose **Download ZIP**. The browser prepares one archive for up to 256 MiB of selected files. Duplicate names get a numeric prefix. Download larger files individually.
+- **New** marks arrivals since the last visit in this browser. When you are further down the page, selecting files or filtering, choose **Show new items** to return to the latest items. The browser saves the latest item timestamp locally.
+
+### Sharing basics
+
 | To do this | On either device |
 | --- | --- |
 | Send files | Drag files onto **Drop files here** or click to choose one or more files. |
