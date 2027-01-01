@@ -2,6 +2,9 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="theme-color" content="#2956df">
 <title>HomeDrop · Shared inbox</title>
 <link rel="stylesheet" href="/inbox.css">
 <body>
@@ -34,6 +37,7 @@
 <details id="options">
 <summary title="Device settings" aria-label="Device settings"><svg class="icon"><use href="#i-settings"/></svg></summary>
 <div class="menu"><small id="browser"></small>
+<button id="install" hidden>Install HomeDrop</button>
 <button id="remember">Remember browser</button>
 <button id="alerts" aria-pressed="false">Enable alerts</button>
 <button id="logout">Sign out</button></div>
@@ -52,6 +56,16 @@
 </form>
 <p role="status" id="msg"></p>
 <main hidden>
+<dialog id="incoming" aria-labelledby="incoming-title">
+<h2 id="incoming-title">Review share</h2>
+<p id="incoming-host"></p>
+<ul></ul>
+<pre></pre>
+<label>Send to <select></select></label>
+<p role="status"></p>
+<button id="cancel-incoming" autofocus>Cancel</button>
+<button id="send-incoming" class="primary">Send</button>
+</dialog>
 <dialog id="history" aria-labelledby="history-title">
 <div class="viewer-bar"><h2 id="history-title">Transfer history</h2><button id="history-close" autofocus>Close</button></div>
 <p>Only items still in your inbox appear here. Confirm receipt after you have received a personal item.</p>
@@ -74,6 +88,7 @@
 </dialog>
 <dialog id="preview" aria-labelledby="preview-title">
 <div class="viewer-bar"><div><h2 id="preview-title"></h2><small id="preview-meta"></small></div>
+<button id="fullscreen" hidden>Full screen</button>
 <button id="preview-close" class="square" aria-label="Close preview" autofocus><svg class="icon"><use href="#i-close"/></svg></button></div>
 <div id="preview-stage">
 <p id="preview-message" role="status"></p>
@@ -130,7 +145,7 @@
 <button id="pause" hidden>Pause</button><button id="resume" hidden>Resume</button></div>
 <div id="note"><div class="note-title"><h3>Send a note</h3>
 <button id="paste" title="Paste clipboard" aria-label="Paste clipboard"><svg class="icon"><use href="#i-paste"/></svg>Paste</button></div>
-<textarea aria-label="Shared text" placeholder="Type or paste text, a link, or a snippet…" maxlength="1048576"></textarea>
+<textarea aria-label="Shared text" title="Write a note (N)" aria-keyshortcuts="n" placeholder="Type or paste text, a link, or a snippet…" maxlength="1048576"></textarea>
 <label class="expiry">Delete after<select id="expiry">
 <option value="">Host default</option><option value="1">1 hour</option><option value="24">1 day</option><option value="168">1 week</option>
 </select></label>
@@ -142,7 +157,7 @@
 </aside>
 <section id="inbox" aria-label="Shared inbox">
 <div class="heading"><h2>Shared inbox <span id="count" aria-live="polite"></span></h2>
-<label class="search"><svg class="icon"><use href="#i-search"/></svg><input type="search" aria-label="Search filenames and full notes" placeholder="Search your inbox"></label></div>
+<label class="search"><svg class="icon"><use href="#i-search"/></svg><input type="search" aria-label="Search filenames and full notes" placeholder="Search your inbox" title="Search (/)" aria-keyshortcuts="/"></label></div>
 <div class="toolbar">
 <div id="kind" role="group" aria-label="Filter shared items">
 <button data-kind="all" aria-pressed="true">All</button>
@@ -200,7 +215,8 @@ const expiry=$('#expiry')
 expiry.onchange=()=>$('#expiry-warning').hidden=!expiry.value
 let draft=''
 function signedOut(discard=false){
- if(discard){draft='';uploadIds.clear()}
+ if(incoming.open)incoming.close()
+ if(discard){incomingShare=null;draft='';uploadIds.clear()}
  else if(!main.hidden)draft=note.value
  if(!draft){expiry.value='';expiry.onchange()}
  session=null
@@ -481,7 +497,12 @@ $('#grid-view').onclick=()=>view('grid')
 $('#list-view').onclick=()=>view('list')
 try{if(localStorage.getItem('inboxView')==='list')view('list')}catch{}
 document.addEventListener('click',e=>{if(!options.contains(e.target)||e.target.closest('button'))options.open=false})
-document.addEventListener('keydown',e=>{if(e.key==='Escape')options.open=false})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape')options.open=false
+ if(main.hidden||e.repeat||e.ctrlKey||e.metaKey||e.altKey||document.querySelector('dialog[open]')||e.target.closest('input,textarea,select,[contenteditable]'))return
+ if(e.key==='/'&&rights.browse){e.preventDefault();search.focus()}
+ if(e.key==='n'&&rights.upload){e.preventDefault();note.focus()}
+})
 $('#choose-files').onclick=()=>drop.click()
 if(/Mac/.test(navigator.platform))$('#shortcut').textContent='⌘ + Enter'
 function showError(e){msg.className='error';msg.textContent=e.message}
@@ -759,9 +780,30 @@ function showHistory(items){
 }
 $('#open-history').onclick=()=>{showHistory(pending||allItems);historyDialog.showModal()}
 $('#history-close').onclick=()=>historyDialog.close()
+function mediaKind(item){
+ if(item.kind!=='files')return
+ if(/\.(mp3|m4a|wav|ogg|oga|opus|flac)$/i.test(item.name))return 'audio'
+ if(/\.(mp4|m4v|mov|webm|ogv)$/i.test(item.name))return 'video'
+ if(/\.pdf$/i.test(item.name))return 'iframe'
+}
+const fullscreen=$('#fullscreen')
+function expandGallery(expand){
+ preview.classList.toggle('expanded',expand)
+ fullscreen.textContent=expand?'Exit full screen':'Full screen'
+}
+fullscreen.onclick=()=>{
+ const expand=!preview.classList.contains('expanded')
+ expandGallery(expand)
+ if(expand)document.documentElement.requestFullscreen?.().catch(()=>{})
+ else if(document.fullscreenElement)document.exitFullscreen()
+}
+document.addEventListener('fullscreenchange',()=>{
+ if(!document.fullscreenElement)expandGallery(false)
+})
 let current,previewRequest
 $('#preview-close').onclick=()=>preview.close()
 preview.onclose=()=>{
+ if(preview.classList.contains('expanded'))fullscreen.click()
  previewRequest?.abort()
  current=null
  prev.onclick=next.onclick=null
@@ -792,6 +834,7 @@ async function showPreview(item){
  const {signal}=previewRequest
  current=item
  const name=item.kind==='text'?'Text note':item.name
+ fullscreen.hidden=!canView(item)
  $('#preview-title').textContent=name
  $('#preview-meta').textContent=meta(item)
  download.href=itemUrl(item)
@@ -804,11 +847,34 @@ async function showPreview(item){
   if(canView(item)){
    const img=new Image()
    img.alt=name
-   img.src=imageUrl(item)+'&large=true'
-   signal.addEventListener('abort',()=>img.removeAttribute('src'))
-   await img.decode()
+   const response=await request(imageUrl(item)+'&large=true','GET',null,'1',signal)
+   const url=URL.createObjectURL(await response.blob())
+   img.src=url
+   try{await img.decode()}finally{URL.revokeObjectURL(url)}
    if(signal.aborted)return
    previewContent.append(img)
+   const dimensions=response.headers.get('x-image-size')
+   if(dimensions)$('#preview-meta').textContent+=' · '+dimensions.replace('x',' × ')+' px'
+  }else if(mediaKind(item)){
+   const player=document.createElement(mediaKind(item))
+   player.title=name
+   if(player.tagName==='IFRAME'){
+    if(navigator.pdfViewerEnabled===false)throw Error()
+    player.referrerPolicy='no-referrer'
+   }else{
+    player.controls=true
+    player.preload='none'
+    player.playsInline=true
+    player.onerror=()=>{
+     if(!signal.aborted)previewMessage.textContent='Playback unavailable. Download the original to open it.'
+    }
+    signal.addEventListener('abort',()=>{
+     player.removeAttribute('src')
+     player.load()
+    })
+   }
+   player.src='/api/preview?id='+encodeURIComponent(item.id)
+   previewContent.append(player)
   }else{
    const response=await request(itemUrl(item),'GET',null,'1',signal)
    if(response.headers.get('Content-Length')!==String(item.size))throw Error()
@@ -951,7 +1017,7 @@ function row(item){
   }
   data.append(status)
  }
- const previewable=rights.download&&(isText||canView(item)||(/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024))
+ const previewable=rights.download&&(isText||canView(item)||mediaKind(item)||(/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024))
  const cover=element(previewable?'button':'div','')
  cover.className='cover'
  if(previewable){
@@ -1089,6 +1155,7 @@ async function refresh(){
   if(draft&&rights.upload){note.value=draft;draft=''}
   $('nav').hidden=main.hidden=state.hidden=false
   state.classList.remove('offline')
+  reviewIncoming()
   state.textContent=current.pending?'Waiting':'Connected'
   if(!rights.browse)return
   const response=await request('/api')
@@ -1155,7 +1222,7 @@ bundleDialog.onclose=()=>{
 async function send(batch,bundle=null,to=recipient.value){
  if(to&&!session?.recipients.some(d=>d.id===to))return showError(Error('Recipient unavailable. Choose another device before sending.'))
  if(!rights.upload||drop.disabled||!batch.length)return
- if(rights.browse&&batch.length>1&&!bundle){
+ if(rights.browse&&batch.length>1&&!bundle&&!batch.at(-1).sharedText){
   $('#bundle-title').textContent='Share '+batch.length+' files?'
   $('#send-bundle').onclick=()=>{
    const info={bundle:crypto.randomUUID(),caption:caption.value.trim()}
@@ -1175,13 +1242,14 @@ async function send(batch,bundle=null,to=recipient.value){
  $('#active-transfer strong').textContent=session.name+' → '+(session.recipients.find(d=>d.id===to)?.name||'Everyone')
  $('#retry-transfer').hidden=true
  $('#resume').hidden=true
- $('#pause').hidden=!rights.browse||batch[0]===note
+ $('#pause').hidden=!rights.browse||batch[0]===note||!!batch[0].sharedText
  drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=expiry.disabled=note.disabled=true
  try{
   msg.className=''
   for(const [i,file] of batch.entries()){
-   $('#active-transfer span').textContent=file===note?'Sending text…':'Preparing '+file.name
-   if(file!==note){
+   const isNote=file===note||!!file.sharedText
+   $('#active-transfer span').textContent=isNote?'Sending text…':'Preparing '+file.name
+   if(!isNote){
     if(!rights.browse){
      msg.textContent='Sending '+file.name+'…'
      await request('/api?name='+encodeURIComponent(file.name),'POST',file)
@@ -1189,12 +1257,11 @@ async function send(batch,bundle=null,to=recipient.value){
    }else{
     msg.textContent='Sending text…'
     const params=new URLSearchParams()
-    if(expiry.value)params.set('hours',expiry.value)
+    if(file===note&&expiry.value)params.set('hours',expiry.value)
     if(to)params.set('to',to)
     const url=params.size?'/api?'+params:'/api'
-    sent.add(await (await request(url,'POST',note.value)).text())
-    note.value=expiry.value=''
-    expiry.onchange()
+    sent.add(await (await request(url,'POST',file.sharedText||note.value)).text())
+    if(file===note){note.value=expiry.value='';expiry.onchange()}
    }
    retryBatch=batch.slice(i+1)
   }
@@ -1255,6 +1322,71 @@ drop.ondragleave=()=>drop.classList.remove('over')
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over')
  if([...e.dataTransfer.items].some(item=>item.webkitGetAsEntry?.()?.isDirectory))return showError(Error('Use Send folder as ZIP to keep nested files together.'))
  send([...e.dataTransfer.files])}
+const install=$('#install')
+window.addEventListener('beforeinstallprompt',event=>{
+ event.preventDefault()
+ install.hidden=false
+ install.onclick=()=>{
+  install.hidden=true
+  event.prompt()
+ }
+})
+const incoming=$('#incoming'),target=incoming.querySelector('select')
+let incomingShare
+function receiveShare(share){
+ if(!share||(!share.files.length&&!share.text))return showError(Error('Could not open this share. Choose the files or paste the text in Quick share.'))
+ if(new Blob([share.text]).size>1048576)return showError(Error('Shared text exceeds 1 MiB. Shorten it and share again.'))
+ if(incomingShare)return showError(Error('Finish the previous share first, then open these files again.'))
+ incomingShare=share
+ reviewIncoming()
+}
+function reviewIncoming(){
+ if(!incomingShare||main.hidden||!rights.upload||drop.disabled||document.querySelector('dialog[open]'))return
+ const {files,text}=incomingShare
+ $('#incoming-host').textContent=location.host+' · '+sizeLabel(totalSize(files)+new Blob([text]).size)
+ incoming.querySelector('ul').replaceChildren(...files.map(file=>element('li',file.name)))
+ incoming.querySelector('pre').textContent=text
+ target.replaceChildren(...[...recipient.options].map(option=>option.cloneNode(true)))
+ target.disabled=!rights.browse
+ incoming.querySelector('p[role]').textContent=''
+ incoming.showModal()
+}
+incoming.onclose=()=>{
+ incomingShare=null
+ incoming.querySelector('ul').replaceChildren()
+ incoming.querySelector('pre').textContent=''
+ target.replaceChildren()
+}
+$('#cancel-incoming').onclick=()=>incoming.close()
+$('#send-incoming').onclick=()=>{
+ const {files,text}=incomingShare
+ const to=target.value
+ if(to&&!session.recipients.some(device=>device.id===to)){
+  incoming.querySelector('p[role]').textContent='Recipient unavailable. Choose another device.'
+  return
+ }
+ if(!rights.upload||drop.disabled)return
+ incoming.close()
+ const batch=[...files]
+ if(text)batch.push({sharedText:text})
+ send(batch,files.length>1&&rights.browse?{bundle:crypto.randomUUID(),caption:''}:null,to)
+}
+window.launchQueue?.setConsumer(async launch=>{
+ if(!launch.files?.length)return
+ try{receiveShare({files:await Promise.all(launch.files.map(handle=>handle.getFile())),text:''})}
+ catch{receiveShare(null)}
+})
+if('serviceWorker' in navigator){
+ navigator.serviceWorker.register('/share-worker.js').catch(()=>{})
+ if(location.pathname==='/share'){
+  history.replaceState(null,'','/')
+  const worker=navigator.serviceWorker.controller
+  if(worker){
+   navigator.serviceWorker.addEventListener('message',event=>receiveShare(event.data),{once:true})
+   worker.postMessage('collect')
+  }else receiveShare(null)
+ }
+}
 let pairCode=new URLSearchParams(location.hash.slice(1)).get('pair')
 if(pairCode){
  history.replaceState(null,'','/')

@@ -2,7 +2,6 @@ use crate::{Share, Status, disk, valid};
 use axum::{
     body::Bytes,
     extract::{Query, State},
-    http::header,
     response::IntoResponse,
 };
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
@@ -24,6 +23,7 @@ static DECODERS: Semaphore = Semaphore::const_new(2);
 struct Picture {
     mime: &'static str,
     data: Bytes,
+    dimensions: String,
 }
 
 #[derive(Default)]
@@ -77,6 +77,7 @@ fn render(path: &Path, expected: ImageFormat, edge: u32) -> Result<Picture, Stat
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
     Ok(Picture {
         mime: format.to_mime_type(),
+        dimensions: format!("{w}x{h}"),
         data: output.into_inner().into(),
     })
 }
@@ -145,7 +146,13 @@ pub async fn preview(
         }
         pic
     };
-    Ok(([(header::CONTENT_TYPE, picture.mime)], picture.data))
+    Ok((
+        [
+            ("content-type", picture.mime.to_owned()),
+            ("x-image-size", picture.dimensions),
+        ],
+        picture.data,
+    ))
 }
 
 #[cfg(test)]
@@ -163,6 +170,7 @@ mod tests {
             let path = temp.path().join(&name);
             DynamicImage::new_rgb8(640, 320).save(&path).unwrap();
             let pic = render(&path, permitted(&name).unwrap(), 160).unwrap();
+            assert_eq!(pic.dimensions, "640x320");
             let decoded = image::load_from_memory(&pic.data).unwrap();
             assert_eq!((decoded.width(), decoded.height()), (160, 80));
             fs::write(&path, b"<svg />").unwrap();

@@ -1,6 +1,6 @@
 # HomeDrop release milestones
 
-[HomeDrop](README.md) is at v0.6.0. The v0.7.0 through v1.0.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
+[HomeDrop](README.md) is at v0.6.0. The v0.7.0 through v1.1.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
 
 ## v0.7.0 — Everyday sharing
 
@@ -45,17 +45,20 @@ Send to a paired device or everyone, track delivery and simplify first-time pair
 
 Play supported audio and video on demand, preview PDFs and add a fullscreen photo slideshow with image details.
 
-- [ ] Keep playback user-initiated and offer downloads for unsupported formats.
-- [ ] Isolate PDF previews from the inbox and let users download the original.
-- [ ] Add slideshow navigation and optional image metadata.
+- [x] Keep playback user-initiated and offer downloads for unsupported formats.
+- [x] Isolate PDF previews from the inbox and let users download the original.
+- [x] Add slideshow navigation and optional image metadata.
 
 ## v1.2.0 — System integration
 
 Make HomeDrop accessible from the desktop tray or menu bar, file managers and mobile share sheets.
 
-- [ ] Send from Finder, File Explorer or Linux file managers after confirming the destination.
-- [ ] Support installation as a web app and mobile sharing where the platform allows it.
-- [ ] Add keyboard shortcuts, system light and dark themes, translations and verified automatic updates.
+- [x] Open supported files from desktop file managers in the installed web app and confirm the host and recipient.
+- [x] Support installation as a web app and mobile sharing where the platform allows it.
+- [x] Add keyboard shortcuts for search and notes and follow the system light or dark theme.
+- [ ] Add desktop tray or menu bar access.
+- [ ] Add translations.
+- [ ] Verify and apply automatic updates.
 
 ## v2.0.0 — Personal home server
 

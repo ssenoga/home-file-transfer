@@ -79,7 +79,7 @@ In the desktop host window, open **Manage devices**. For a new code or pairing r
 
 - **Browse** shows filenames, captions, sender labels, sizes and timestamps. Switch it off to allow uploads alone or pause all access.
 - **Upload** allows sending files and notes. Upload-only sessions send files individually without pause or resume.
-- **Download** adds file contents, image previews, note text, full-note search and ZIP downloads.
+- **Download** adds file contents, media and document previews, note text, full-note search and ZIP downloads.
 - **Delete** allows removal, recovery and permanent deletion. Both Download and Delete require Browse.
 
 Adjust permissions at any time. Remembered browsers keep their permissions across restarts. Changes apply to future requests. **Online** means an authenticated request arrived within the last 15 seconds. Background tabs may appear offline. **Access history** shows up to 100 recent events since hosting started. New items retain the sender’s name and browser ID at upload time. HomeDrop does not collect system hostnames for these labels.
@@ -142,13 +142,29 @@ Watch the progress bar for each file in a batch. Use the search box to filter fi
 
 The inbox refreshes every 2.5 seconds while the page is visible or alerts are enabled. Each file can be up to 8 GiB, with a filename of up to 216 UTF-8 bytes. Each text entry can be up to 1 MiB.
 
+### Install HomeDrop and share from other apps
+
+Open the verified inbox in a supported browser. Choose **Device settings → Install HomeDrop** when offered, or use your browser’s install menu. The installed app opens this host address and still needs a connection to it.
+
+Installation and incoming shares depend on browser and operating system support. The browser must trust the host certificate for the share worker to run. Proceeding past a self-signed certificate warning alone may leave these features unavailable. Keep using **Choose files** or paste into Quick share in that case. Never copy the host’s PEM file to a client because it contains the private key.
+
+- On desktop, select supported photos, videos, audio, PDFs, ZIPs or text files in your file manager and choose **Open with → HomeDrop**.
+- On mobile, select **Share → HomeDrop** for a file, text or a link if the installed app appears in the share sheet.
+- Connect if prompted. Check the host, the listed files and any text, then choose **Everyone** or a paired device. **Send** uploads the selection. **Cancel** discards it. Shared text arrives as a separate note. Closing or reloading the window clears an unsent share.
+
+HomeDrop follows your system’s light or dark theme. Outside input fields, press `/` to search or `N` to write a note. Use `Ctrl+Enter` or `Command+Enter` to send the note.
+
 ### Find and preview items
 
 Use **Images** for a gallery, **Files** for all attachments or **Notes** for shared text. Search covers every page. Sort by date, size or name, and switch between grid and list views. The browser remembers the view. Each page holds up to 24 items.
 
-Select an image for a larger view. Move through matching images with the arrows or your keyboard, press Escape to close, or select **Download** for the original. HomeDrop generates still previews on the host for JPEG, PNG, GIF and WebP files up to 32 MiB, 48 megapixels and 16,384 pixels per side, subject to decoder memory limits. Thumbnails are up to 420 pixels on the long side and larger previews up to 1,920. The host caches thumbnails in memory. Unsupported files remain downloadable.
+Select an image for a larger view. Select **Full screen** to fill the display. The viewer shows the original pixel dimensions. Move through matching images with the arrows or your keyboard, press Escape to close, or select **Download** for the original. HomeDrop generates still previews on the host for JPEG, PNG, GIF and WebP files up to 32 MiB, 48 megapixels and 16,384 pixels per side, subject to decoder memory limits. Thumbnails are up to 420 pixels on the long side and larger previews up to 1,920. The host caches thumbnails in memory. Unsupported files remain downloadable.
 
-Open a note or a UTF-8 TXT, Markdown, CSV or log file up to 256 KiB to read it as plain text. HTML, SVG and PDF files remain download-only.
+Open a note or a UTF-8 TXT, Markdown, CSV or log file up to 256 KiB to read it as plain text. HTML and SVG files remain download-only.
+
+Open an audio or video file and press **Play** to stream it from the host. Use the player controls to seek. Closing the preview stops playback. HomeDrop supports MP3, M4A, WAV, Ogg, Opus, FLAC, MP4, M4V, MOV and WebM when your browser supports the codec.
+
+PDFs open in the browser’s built-in viewer in a separate frame with a restrictive content security policy. If the viewer is disabled, the file looks blank or playback fails, select **Download** to open the original locally.
 
 If your session expires with an unsent draft, reconnect in the same tab to recover it. Closing or reloading the tab clears the draft. Signing out also clears it.
 

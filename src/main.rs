@@ -166,7 +166,7 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
     }
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    h.insert(header::CONTENT_SECURITY_POLICY,"default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
+    h.entry(header::CONTENT_SECURITY_POLICY).or_insert("default-src 'self'; img-src 'self' blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'".parse().unwrap());
     Ok(res)
 }
 
@@ -623,22 +623,49 @@ async fn download(
     } else {
         &q.id[39..]
     };
+    let inline = req.uri().path() == "/api/preview";
+    let mime = if inline {
+        let (_, ext) = name
+            .rsplit_once('.')
+            .ok_or(Status::UNSUPPORTED_MEDIA_TYPE)?;
+        match ext.to_ascii_lowercase().as_str() {
+            "mp3" => "audio/mpeg",
+            "m4a" => "audio/mp4",
+            "wav" => "audio/wav",
+            "ogg" | "oga" | "opus" => "audio/ogg",
+            "flac" => "audio/flac",
+            "mp4" | "m4v" => "video/mp4",
+            "mov" => "video/quicktime",
+            "webm" => "video/webm",
+            "ogv" => "video/ogg",
+            "pdf" => "application/pdf",
+            _ => return Err(Status::UNSUPPORTED_MEDIA_TYPE),
+        }
+    } else {
+        "application/octet-stream"
+    };
+    let disposition = if inline { "inline" } else { "attachment" };
     let encoded = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
     let mut response = tower_http::services::ServeFile::new(path)
         .try_call(req)
         .await
         .map_err(disk)?
         .map(Body::new);
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        "application/octet-stream".parse().unwrap(),
-    );
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, mime.parse().unwrap());
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
-        format!("attachment; filename*=UTF-8''{encoded}")
+        format!("{disposition}; filename*=UTF-8''{encoded}")
             .parse()
             .unwrap(),
     );
+    if mime == "application/pdf" {
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; object-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'".parse().unwrap(),
+        );
+    }
     Ok(response)
 }
 
@@ -716,6 +743,42 @@ async fn host(
     let app = Router::new()
         .route("/", get(async || Html(include_str!("index.html"))))
         .route(
+            "/app.webmanifest",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "application/manifest+json")],
+                    include_str!("app.webmanifest"),
+                )
+            }),
+        )
+        .route(
+            "/share-worker.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("share-worker.js"),
+                )
+            }),
+        )
+        .route(
+            "/icon-192.png",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("icon-192.png").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/icon-512.png",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "image/png")],
+                    include_bytes!("icon-512.png").as_slice(),
+                )
+            }),
+        )
+        .route(
             "/inbox.css",
             get(async || {
                 (
@@ -751,6 +814,7 @@ async fn host(
         .route("/api", get(list).post(upload))
         .route("/api/search", post(search_notes))
         .route("/api/image", get(images::preview))
+        .route("/api/preview", get(download))
         .route("/api/item", get(download).delete(trash::remove))
         .route(
             "/api/trash",
@@ -1046,6 +1110,7 @@ async fn guest_is_upload_only_and_shares_one_allowance_across_requests() {
             "/api",
             "/api/item",
             "/api/image",
+            "/api/preview",
             "/api/search",
             "/api/transfer",
             "/api/trash",
@@ -1133,6 +1198,7 @@ async fn approval_and_restricted_access_survive_remembering() {
         a.load(dir.path()).unwrap();
         for (path, method) in [
             ("/api/item", Method::GET),
+            ("/api/preview", Method::GET),
             ("/api", Method::POST),
             ("/api/item", Method::DELETE),
             ("/api/trash", Method::GET),

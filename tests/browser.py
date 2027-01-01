@@ -1,6 +1,7 @@
 """Exercise a disposable CI host or a separately built loopback-only binary."""
 
 import argparse
+import base64
 import hashlib
 import ipaddress
 import os
@@ -50,8 +51,6 @@ def check_resume(page, home):
 
 
 def check_inbox(page, url):
-    import base64
-
     requests = []
     page.on("request", lambda req: requests.append(req.url))
     data = page.evaluate("document.createElement('canvas').toDataURL()")
@@ -79,9 +78,13 @@ def check_inbox(page, url):
     assert page.locator("article").count() == 3
     page.click('[aria-label="Preview A.png"]')
     page.wait_for_selector("#preview img")
+    assert "300 × 150 px" in page.inner_text("#preview-meta")
+    page.click("#fullscreen")
+    page.wait_for_selector("#preview.expanded")
     page.keyboard.press("ArrowRight")
     page.wait_for_selector("#preview img")
     assert page.inner_text("#preview-title") == "B.png"
+    page.click("#fullscreen")
     assert not any("/api/item?" in u for u in requests)
     with page.expect_download() as download:
         page.click("#preview-download")
@@ -401,6 +404,8 @@ def check_delivery(sender, receiver, other, url, png):
         suffix = "?" + urlencode({"id": item["id"]})
         assert receiver.request.get(url + "/api/item" + suffix).ok
         assert other.request.get(url + "/api/item" + suffix).status == 404
+        assert receiver.request.get(url + "/api/preview" + suffix).status == 415
+        assert other.request.get(url + "/api/preview" + suffix).status == 404
         assert other.request.delete(url + "/api/item" + suffix, headers=headers).status == 404
         assert sender.request.post(url + "/api/confirm" + suffix, headers=headers).status == 404
         if item["preview"] is None:
@@ -424,6 +429,100 @@ def check_delivery(sender, receiver, other, url, png):
     assert other.request.get(url + "/api/item" + suffix).status == 404
 
 
+def check_media(page, url):
+    import io
+    import wave
+
+    sound = io.BytesIO()
+    with wave.open(sound, "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes(80000))
+    pdf = page.pdf()
+    for name, body in [("test.wav", sound.getvalue()), ("bad.mp4", b"bad"), ("test.pdf", pdf)]:
+        assert page.request.post(url + "/api?name=" + name, data=body, headers={"X-Share": "1"}).ok
+    page.reload(wait_until="networkidle")
+    page.click('[aria-label="Preview test.wav"]')
+    audio = page.wait_for_selector("#preview audio")
+    assert audio.evaluate("a => a.paused && a.controls && a.preload==='none'")
+    audio.evaluate("a => a.play()")
+    assert not audio.evaluate("a => a.paused")
+    response = page.request.get(url + audio.get_attribute("src"), headers={"Range": "bytes=0-3"})
+    assert response.status == 206 and response.body() == b"RIFF"
+    page.click("#preview-close")
+    page.wait_for_selector("#preview audio", state="detached")
+    assert audio.evaluate("a => a.paused && !a.hasAttribute('src')")
+    page.click('[aria-label="Preview bad.mp4"]')
+    page.eval_on_selector("#preview video", "v => v.play().catch(()=>{})")
+    page.wait_for_selector("#preview-message:text('Playback unavailable')")
+    page.click("#preview-close")
+    page.click('[aria-label="Preview test.pdf"]')
+    with page.expect_download() as download:
+        page.click("#preview-download")
+    assert download.value.path().read_bytes() == pdf
+    if page.evaluate("navigator.pdfViewerEnabled"):
+        frame = page.wait_for_selector("#preview iframe")
+        response = page.request.get(url + frame.get_attribute("src"))
+        assert response.headers["content-type"] == "application/pdf"
+        assert "default-src 'none'" in response.headers["content-security-policy"]
+        assert response.body() == pdf
+
+
+def check_sharing(page, receiver, other, url, code):
+    manifest = page.request.get(url + "/app.webmanifest").json()
+    for icon in manifest["icons"]:
+        assert page.request.get(url + icon["src"]).body().startswith(b"\x89PNG")
+    page.keyboard.press("/")
+    assert page.locator("[type=search]").evaluate("el => el === document.activeElement")
+    page.keyboard.press("n")
+    assert page.input_value("[type=search]") == "n"
+    page.fill("[type=search]", "")
+    page.locator("[type=search]").blur()
+    page.keyboard.press("n")
+    assert page.locator("textarea").evaluate("el => el === document.activeElement")
+    page.emulate_media(color_scheme="dark")
+    assert page.evaluate("getComputedStyle(document.documentElement).colorScheme") == "dark"
+    assert page.evaluate("() => navigator.serviceWorker.getRegistration().then(r => !!r)")
+    page.add_init_script("""Object.defineProperty(window, 'launchQueue', {
+        value:{setConsumer:callback=>window.openFiles=callback}
+    })""")
+    page.reload(wait_until="networkidle")
+    page.fill("textarea", "Existing draft")
+    page.evaluate("""openFiles({files:[{getFile:()=>new File(['local'], 'from-desktop.txt')}]})""")
+    page.wait_for_selector("#incoming li:text('from-desktop.txt')")
+    assert urlsplit(url).netloc in page.inner_text("#incoming-host")
+    page.click("#cancel-incoming")
+    assert page.input_value("textarea") == "Existing draft"
+    assert not any(item["id"].endswith("from-desktop.txt") for item in page.request.get(url+"/api").json())
+
+    page.context.clear_cookies()
+    with page.expect_navigation():
+        page.evaluate("""() => {
+            const form=document.createElement('form')
+            form.action='/share'
+            form.method='post'
+            form.enctype='multipart/form-data'
+            form.innerHTML='<input name="text" value="Private share test"><input type="file" name="files">'
+            const transfer=new DataTransfer()
+            transfer.items.add(new File(['mobile'], 'from-mobile.txt'))
+            form.elements.files.files=transfer.files
+            document.body.append(form)
+            form.submit()
+        }""")
+    page.fill("[aria-label='Access code']", code)
+    page.click("form button")
+    page.wait_for_selector("#incoming li:text('from-mobile.txt')")
+    assert page.inner_text("#incoming pre") == "Private share test"
+    target = receiver.request.get(url + "/api/session").json()["address"]
+    page.select_option("#incoming select", target)
+    page.click("#send-incoming")
+    page.wait_for_selector("#active-transfer[hidden]", state="attached")
+    def shared(client):
+        return [i for i in client.request.get(url + "/api").json()
+                if i["id"].endswith("from-mobile.txt") or i["preview"] == "Private share test"]
+    assert len(shared(receiver)) == 2
+    assert not shared(other)
+
+
 def run(server, home, loopback):
     lines = server.stdout
     assert next(lines).startswith("Cleanup enabled.")
@@ -439,8 +538,12 @@ def run(server, home, loopback):
     pem = ssl.get_server_certificate((address.hostname, address.port), timeout=5)
     assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest() == fingerprint
 
+    # Service workers need a trusted host even in a context with ignore_https_errors.
+    public_key = subprocess.check_output(["openssl", "x509", "-pubkey", "-noout"], input=pem.encode())
+    der = subprocess.check_output(["openssl", "pkey", "-pubin", "-outform", "DER"], input=public_key)
+    pin = base64.b64encode(hashlib.sha256(der).digest()).decode()
     with sync_playwright() as p:
-        browser = p.chromium.launch(args=["--no-proxy-server"])
+        browser = p.chromium.launch(args=["--no-proxy-server", "--ignore-certificate-errors-spki-list=" + pin])
 
         def connect():
             page = browser.new_page(ignore_https_errors=True)
@@ -469,6 +572,8 @@ def run(server, home, loopback):
         check_clipboard(phone, page)
         check_full_notes(page, url)
         check_delivery(page, phone, connect(), url, png)
+        check_media(connect(), url)
+        check_sharing(connect(), phone, page, url, code)
         browser.close()
 
 
