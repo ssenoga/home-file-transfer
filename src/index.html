@@ -123,7 +123,7 @@
 </aside>
 <section id="inbox" aria-label="Shared inbox">
 <div class="heading"><h2>Shared inbox <span id="count" aria-live="polite"></span></h2>
-<label class="search"><svg class="icon"><use href="#i-search"/></svg><input type="search" aria-label="Search filenames and text previews" placeholder="Search your inbox"></label></div>
+<label class="search"><svg class="icon"><use href="#i-search"/></svg><input type="search" aria-label="Search filenames and full notes" placeholder="Search your inbox"></label></div>
 <div class="toolbar">
 <div id="kind" role="group" aria-label="Filter shared items">
 <button data-kind="all" aria-pressed="true">All</button>
@@ -140,6 +140,7 @@
 </div>
 </div>
 </div>
+<p id="search-status" role="status"></p>
 <p id="cleanup" hidden></p>
 <button class="primary" id="arrived" aria-live="polite" hidden></button>
 <div id="batch" hidden>
@@ -188,6 +189,7 @@ function signedOut(discard=false){
  dismissUndo()
  allItems=matched=[];selected='all';page=0;options.open=false;sort.value='new'
  note.value=search.value=''
+ searchNotes()
  setAlerts(false)
 }
 function setAlerts(on){
@@ -216,7 +218,7 @@ function showItems(items,reset=false){
  allItems=items
  markSeen()
  if(main.hidden||reset)filter()
- else render()
+ else {searchNotes();render()}
 }
 arrived.onclick=()=>{
  selected='all'
@@ -340,11 +342,40 @@ function bundleCard(group,open){
  if(open)populate()
  return card
 }
+const searchStatus=$('#search-status')
+let searchTimer,searchRequest,noteQuery='',noteHits=new Set()
+function searchNotes(){
+ clearTimeout(searchTimer)
+ searchRequest?.abort()
+ searchStatus.textContent=''
+ const query=search.value.trim().toLowerCase()
+ if(query!==noteQuery){
+  noteQuery=query
+  noteHits.clear()
+ }
+ if(!query||!['all','text'].includes(selected)||!allItems.some(item=>item.kind==='text'&&item.size>320))return
+ searchStatus.textContent='Searching full notes…'
+ searchRequest=new AbortController()
+ const {signal}=searchRequest
+ searchTimer=setTimeout(async()=>{
+  try{
+   const ids=await (await request('/api/search','POST',query,'1',signal)).json()
+   if(signal.aborted)return
+   noteHits=new Set(ids)
+   searchStatus.textContent=''
+  }catch{
+   if(signal.aborted)return
+   searchStatus.textContent='Full-note search unavailable. Only filenames and note previews are searched.'
+   noteHits.clear()
+  }
+  render()
+ },250)
+}
 function render(){
  const query=search.value.trim().toLowerCase()
  matched=allItems.filter(item=>
   (selected==='all'||item.kind===selected||(selected==='files'&&item.kind==='images'))&&
-  (!query||item.name.toLowerCase().includes(query)))
+  (!query||item.name.toLowerCase().includes(query)||noteHits.has(item.id)))
  if(sort.value==='old')matched.reverse()
  if(sort.value==='size')matched.sort((a,b)=>b.size-a.size)
  if(sort.value==='name')matched.sort((a,b)=>a.name.localeCompare(b.name))
@@ -357,7 +388,7 @@ function render(){
  $('#pages span').textContent='Page '+(page+1)+' of '+pages
  $('#prev-page').disabled=page===0
  $('#next-page').disabled=page+1>=pages
- $('#empty').hidden=matched.length>0
+ $('#empty').hidden=matched.length>0||!!searchStatus.textContent
  $('#empty h3').textContent=allItems.length?'No matches':'Your inbox is empty'
  $('#empty p').textContent=allItems.length?'Try a different name or filter.':'Send a file or note from any connected device.'
  $('#clear').hidden=!allItems.length
@@ -371,6 +402,7 @@ function render(){
  if(preview.open)updateGallery()
 }
 function filter(){
+ searchNotes()
  page=0
  for(const button of kind.children)button.setAttribute('aria-pressed',button.dataset.kind===selected)
  render()
@@ -690,9 +722,18 @@ async function showPreview(item){
    const text=new TextDecoder('utf-8',{fatal:true}).decode(await response.arrayBuffer())
    if(signal.aborted)return
    if(text.includes('\0'))throw Error()
-   previewContent.append(element('pre',text))
+   const pre=element('pre',text)
+   if(item.kind==='text'&&noteQuery){
+    const start=text.toLowerCase().indexOf(noteQuery)
+    const end=start+noteQuery.length
+    if(start>=0&&text.slice(start,end).toLowerCase()===noteQuery){
+     pre.replaceChildren(text.slice(0,start),element('mark',text.slice(start,end)),text.slice(end))
+    }
+   }
+   previewContent.append(pre)
   }
   previewMessage.textContent=item.size?'':'This file is empty.'
+  previewContent.querySelector('mark')?.scrollIntoView({block:'center'})
  }catch{
   if(!signal.aborted)previewMessage.textContent='Preview unavailable. Download the original to open it.'
  }

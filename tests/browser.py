@@ -299,6 +299,35 @@ def check_pins(page, other):
     assert page.locator(".pin").get_attribute("aria-pressed") == "false"
 
 
+def check_full_notes(page, url):
+    text = "Travel plans " + "Packing list\n" * 80 + " Café in Kampala"
+    response = page.request.post(url + "/api", data=text, headers={"X-Share": "1"})
+    assert response.status == 201
+    page.reload()
+    page.wait_for_selector("article:has-text('Travel plans')")
+    requests = []
+    page.on("request", lambda req: requests.append(req.url))
+    search = page.locator('[type="search"]')
+    search.fill("CAFÉ IN KAMPALA")
+    page.wait_for_selector("article:has-text('Travel plans')")
+    assert page.locator("article").count() == 1
+    assert "Kampala" not in page.inner_text("#items")
+    assert not any("/api/item?" in u for u in requests)
+    page.click("article .cover")
+    assert page.locator("#preview pre").text_content() == text
+    assert page.inner_text("#preview mark") == "Café in Kampala"
+    assert page.locator("#preview-stage").evaluate("el => el.scrollTop > 0")
+    page.keyboard.press("Escape")
+    page.click('[data-kind="files"]')
+    page.wait_for_selector("#empty")
+    page.click('[data-kind="text"]')
+    page.wait_for_selector("article:has-text('Travel plans')")
+    page.route("**/api/search", lambda route: route.abort())
+    search.fill("While away")
+    page.wait_for_selector("#search-status:has-text('unavailable')")
+    assert page.locator("article:has-text('While away')").count() == 1
+
+
 def run(server, home, loopback):
     lines = server.stdout
     assert next(lines).startswith("Cleanup enabled.")
@@ -334,6 +363,7 @@ def run(server, home, loopback):
         check_trash(page, png)
         check_bundle(page, phone)
         check_pins(page, phone)
+        check_full_notes(page, url)
         browser.close()
 
 

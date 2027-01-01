@@ -127,7 +127,7 @@ button.cover:hover{filter:brightness(.96)}
 .data small{font-size:12px;margin-top:4px;font-variant-numeric:tabular-nums}
 .actions{display:flex;align-items:center;flex:none}
 .actions>*,.square{padding:6px;min-height:36px;min-width:34px;color:var(--muted)}
-#cleanup{color:var(--muted);font-size:13px;margin-bottom:12px}
+#search-status:not(:empty),#cleanup{color:var(--muted);font-size:13px;margin-bottom:12px}
 .pin[aria-pressed=true]{background:var(--pale);color:var(--blue)}
 .pin[aria-pressed=true] .icon{fill:currentColor}
 .actions .action{color:var(--blue)}

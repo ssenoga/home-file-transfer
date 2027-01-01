@@ -249,13 +249,69 @@ async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, St
         .into_response())
 }
 
+const NOTE_LIMIT: u64 = 1 << 20;
+const PREVIEW_BYTES: u64 = 320;
+
+async fn search_notes(
+    State(s): State<Share>,
+    query: String,
+) -> Result<axum::Json<Vec<String>>, Status> {
+    use tokio::io::AsyncReadExt;
+    static SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    if query.trim().is_empty() {
+        return Err(Status::BAD_REQUEST);
+    }
+    if query.len() as u64 > NOTE_LIMIT {
+        return Err(Status::PAYLOAD_TOO_LARGE);
+    }
+    let _permit = SEARCHES.acquire().await.unwrap();
+    let query = query.trim().to_lowercase();
+    let mut hits = Vec::new();
+    let mut entries = fs::read_dir(&s.dir).await.map_err(disk)?;
+    let mut bytes = Vec::new();
+    while let Some(entry) = entries.next_entry().await.map_err(disk)? {
+        let Ok(id) = entry.file_name().into_string() else {
+            continue;
+        };
+        if id.len() != 38 || !valid(&id) {
+            continue;
+        }
+        let meta = match entry.metadata().await {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            result => result.map_err(disk)?,
+        };
+        // Short notes are already searched in full by the browser.
+        if !meta.is_file() || meta.len() <= PREVIEW_BYTES {
+            continue;
+        }
+        let file = match fs::File::open(entry.path()).await {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            result => result.map_err(disk)?,
+        };
+        bytes.clear();
+        file.take(NOTE_LIMIT)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(disk)?;
+        if String::from_utf8_lossy(&bytes)
+            .to_lowercase()
+            .contains(&query)
+        {
+            hits.push(id);
+        }
+    }
+    Ok(axum::Json(hits))
+}
+
 fn note_preview(path: &std::path::Path, id: &str) -> io::Result<Option<String>> {
     use std::io::Read;
     if id.len() != 38 {
         return Ok(None);
     }
     let mut buf = Vec::new();
-    std::fs::File::open(path)?.take(320).read_to_end(&mut buf)?;
+    std::fs::File::open(path)?
+        .take(PREVIEW_BYTES)
+        .read_to_end(&mut buf)?;
     let end = std::str::from_utf8(&buf).map_or_else(|e| e.valid_up_to(), str::len);
     Ok(Some(String::from_utf8_lossy(&buf[..end]).into_owned()))
 }
@@ -339,7 +395,7 @@ async fn upload(
     let uid = Uuid::new_v4();
     let (id, limit) = match q.name {
         Some(name) => (format!("{uid}-f-{name}"), 8_u64 << 30),
-        None => (format!("{uid}-t"), 1 << 20),
+        None => (format!("{uid}-t"), NOTE_LIMIT),
     };
     if !valid(&id) || id.len() > 255 {
         return Err(Status::BAD_REQUEST);
@@ -512,6 +568,7 @@ async fn host(
         .route("/api/remember", post(remember))
         .route("/api/logout", post(logout))
         .route("/api", get(list).post(upload))
+        .route("/api/search", post(search_notes))
         .route("/api/image", get(images::preview))
         .route("/api/item", get(download).delete(trash::remove))
         .route(
@@ -676,4 +733,31 @@ async fn pending_upload_reserves_quota_until_cancelled() {
     drop(pending);
     assert_eq!(send().await.unwrap().0, Status::CREATED);
     assert_eq!(s.storage.lock().unwrap().used, 3);
+}
+
+#[tokio::test]
+async fn search_long_notes_across_preview_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Share::new(dir.path().into(), String::new(), String::new());
+    let id = format!("{}-t", Uuid::new_v4());
+    let text = format!("{}Été at the lake", "x".repeat(319));
+    for name in [&id, &format!("{}-f-note.txt", Uuid::new_v4()), "code"] {
+        std::fs::write(dir.path().join(name), &text).unwrap();
+    }
+    assert_eq!(
+        search_notes(State(s.clone()), "ÉTÉ AT".into())
+            .await
+            .unwrap()
+            .0,
+        std::slice::from_ref(&id)
+    );
+    let _deleted = trash::remove(State(s.clone()), Query(Key { id }))
+        .await
+        .unwrap();
+    assert!(
+        search_notes(State(s), "lake".into())
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
