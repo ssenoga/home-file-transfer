@@ -223,7 +223,7 @@ textarea{min-height:72px;margin:3px 0}#usage{grid-column:1/-1;grid-row:2;border:
 }
 @media(max-width:475px){.toolbar{display:grid;grid-template-columns:1fr;gap:6px}#kind{justify-content:space-between;border-bottom:1px solid var(--line)}.tools{justify-content:space-between;padding-bottom:5px}}
 @media(max-width:420px){#take-photo span{display:none}}
-@media(max-width:355px){.grid .actions>*{min-width:30px}.file-actions button{font-size:12px}.grid .data strong{font-size:13px}.viewer-bar{gap:2px}#gallery-controls{gap:2px}}
+@media(max-width:355px){#pair{font-size:0}#pair svg{margin:0}.grid .actions>*{min-width:30px}.file-actions button{font-size:12px}.grid .data strong{font-size:13px}.viewer-bar{gap:2px}#gallery-controls{gap:2px}}
 
 @media(min-width:801px){
  #composer{position:sticky;top:16px;max-height:calc(100dvh - 32px);overflow:auto}

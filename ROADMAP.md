@@ -1,6 +1,6 @@
 # HomeDrop release milestones
 
-[HomeDrop](README.md) is at v0.6.0. The v0.7.0 through v1.1.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
+[HomeDrop](README.md) is at v0.6.0. The v0.7.0 through v1.2.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
 
 ## v0.7.0 — Everyday sharing
 
@@ -56,9 +56,9 @@ Make HomeDrop accessible from the desktop tray or menu bar, file managers and mo
 - [x] Open supported files from desktop file managers in the installed web app and confirm the host and recipient.
 - [x] Support installation as a web app and mobile sharing where the platform allows it.
 - [x] Add keyboard shortcuts for search and notes and follow the system light or dark theme.
-- [ ] Add desktop tray or menu bar access.
-- [ ] Add translations.
-- [ ] Verify and apply automatic updates.
+- [x] Add desktop tray or menu bar access.
+- [x] Add English and Swahili to the desktop and web interfaces.
+- [x] Automatically check for updates, download and verify tagged installers, and open the system installer for approval.
 
 ## v2.0.0 — Personal home server
 

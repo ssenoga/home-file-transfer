@@ -560,6 +560,21 @@ def run(server, home, loopback):
         assert "SHA-256" in invite.inner_text("form")
         assert "#" not in invite.url
         invite.close()
+        sw = browser.new_page(ignore_https_errors=True, locale="sw-KE")
+        sw.goto(url, wait_until="networkidle")
+        assert sw.locator("html").get_attribute("lang") == "sw"
+        sw.fill("[aria-label='Msimbo wa kuingia']", code)
+        sw.click("form button:text('Unganisha')")
+        sw.wait_for_selector("#state:text('Imeunganishwa')")
+        assert sw.inner_text("#choose-files") == "Chagua faili"
+        sw.wait_for_selector("#empty h3:text('Kikasha chako ni tupu')")
+        for width in (320, 390, 1280):
+            sw.set_viewport_size({"width": width, "height": 800})
+            assert sw.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        sw.evaluate("receiveShare({files:[],text:'Download'})")
+        assert sw.inner_text("#incoming pre") == "Download"
+        sw.click("#cancel-incoming:text('Ghairi')")
+        sw.close()
         page = connect()
         check_resume(page, home)
         png = check_inbox(page, url)

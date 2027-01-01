@@ -6,6 +6,7 @@ mod hosting;
 mod images;
 mod storage;
 mod trash;
+mod updates;
 use axum::{
     Extension, Router,
     body::Body,
@@ -742,6 +743,15 @@ async fn host(
     }
     let app = Router::new()
         .route("/", get(async || Html(include_str!("index.html"))))
+        .route(
+            "/sw.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    concat!("const kiswahili=", include_str!("sw.json")),
+                )
+            }),
+        )
         .route(
             "/app.webmanifest",
             get(async || {

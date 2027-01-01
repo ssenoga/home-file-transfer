@@ -102,6 +102,18 @@ Only the sending and receiving browser sessions can access a personal copy throu
 
 [View a sample transfer history](docs/personal-delivery.png)
 
+## Desktop controls on the development branch
+
+Use the HomeDrop icon in the macOS menu bar or the Windows or Linux system tray to **Minimize**, **Show HomeDrop** or **Quit HomeDrop**. Minimizing keeps the host running. Quitting or closing the window stops sharing. If your Linux desktop does not display tray icons, use the window controls.
+
+Choose **English** or **Kiswahili** in the desktop window. HomeDrop saves that choice on this computer. The web inbox follows each browser’s preferred language and uses English when Swahili is not selected. Some diagnostic messages and activity records remain in English. Shared content and device names are never translated.
+
+### Verified installer updates
+
+Automatic checks are off by default. Install a recent [GitHub CLI](https://cli.github.com/) with attestation support and sign in with `gh auth login` to use this feature. Under **Software updates**, choose **Check for updates** once or enable checks on startup and every 24 hours while the desktop app is running. This contacts GitHub over the internet. Sharing on the local network does not require GitHub access.
+
+HomeDrop downloads a newer stable installer for your platform and verifies its [GitHub build attestation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) against this repository, the installer workflow and the release tag. A missing or invalid attestation blocks the update. Verified installers are saved under `~/.home-file-transfer/updates` and open in the system installer. Wait for transfers to finish before approving installation. Operating system signing and approval requirements still apply.
+
 ## Optional startup and alerts
 
 - **Start hosting at login** — Check **Open HomeDrop and host this inbox at login** in the desktop window. This applies to your user account. Enable it only on a computer that stays on trusted networks. Uncheck it before moving or uninstalling HomeDrop. If the network is unavailable at login, connect and choose **Start an inbox**.
