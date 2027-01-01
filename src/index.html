@@ -16,6 +16,7 @@
 <symbol id="i-paste" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="5" rx="2"/><path d="M8 4H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M8 12h8M8 16h5"/></symbol>
 <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16H3V5a2 2 0 0 1 2-2h11v1"/></symbol>
 <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 16v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M14 3l7 7-2 1-4 4-1 5L4 10l5-1 4-4zM9 15l-6 6"/></symbol>
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
 <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
@@ -139,6 +140,7 @@
 </div>
 </div>
 </div>
+<p id="cleanup" hidden></p>
 <button class="primary" id="arrived" aria-live="polite" hidden></button>
 <div id="batch" hidden>
 <span id="selection-size" role="status"></span>
@@ -234,6 +236,7 @@ function arrivals(items){
    fresh=true
   }
  }
+ if(!known)pins=loadPins()
  known=new Set(items.map(item=>item.id))
  for(const id of freshIds)if(!known.has(id))freshIds.delete(id)
  for(const id of chosen.keys())if(!known.has(id)){
@@ -273,6 +276,33 @@ $('#logout').onclick=async()=>{
 const itemsBox=$('#items'),sort=$('#sort'),options=$('#options')
 const pageSize=24
 let allItems=[],matched=[],page=0,selected='all'
+let pins=new Set()
+function loadPins(){
+ try{
+  const ids=JSON.parse(localStorage.getItem('inboxPins'))
+  if(Array.isArray(ids))return new Set(ids)
+ }catch{}
+ return new Set()
+}
+function pinned(item){return pins.has(item.id.slice(0,36))}
+function togglePin(item){
+ const id=item.id.slice(0,36)
+ if(pins.has(id))pins.delete(id)
+ else pins.add(id)
+ try{localStorage.setItem('inboxPins',JSON.stringify([...pins]))}
+ catch{showError(Error('Allow browser storage to keep pins after closing this tab.'))}
+ page=0
+ render()
+ const button=[...itemsBox.querySelectorAll('article')].find(el=>el.dataset.id===item.id)?.querySelector('.pin')
+ if(button)button.focus()
+ else search.focus()
+}
+window.addEventListener('storage',event=>{
+ if((event.key==='inboxPins'||event.key===null)&&!main.hidden){
+  pins=loadPins()
+  render()
+ }
+})
 function grouped(items){
  const groups=new Map()
  for(const item of items){
@@ -284,14 +314,15 @@ function grouped(items){
 }
 function bundleCard(group,open){
  const card=element('details',''),summary=element('summary',''),data=element('span','')
- const {bundle,caption,time}=group[0],size=totalSize(group)
+ const {bundle,caption}=group[0],size=totalSize(group)
+ const time=group.reduce((latest,item)=>Math.max(latest,item.time),0)
  card.className='bundle'
  card.dataset.bundle=bundle
  card.open=open
  data.className='data'
  data.append(element('strong',caption||'Shared files'),element('small',group.length+' files · '+sizeLabel(size)+' · '+dateFormat.format(time)))
  card.classList.toggle('fresh',group.some(item=>freshIds.has(item.id)))
- summary.append(icon('folder'),data)
+ summary.append(icon(pinned(group[0])?'pin':'folder'),data)
  const downloadAll=element('button','Download all')
  downloadAll.className='download-all'
  downloadAll.classList.toggle('oversized',size>zipLimit)
@@ -317,6 +348,7 @@ function render(){
  if(sort.value==='old')matched.reverse()
  if(sort.value==='size')matched.sort((a,b)=>b.size-a.size)
  if(sort.value==='name')matched.sort((a,b)=>a.name.localeCompare(b.name))
+ if(pins.size)matched.sort((a,b)=>Number(pinned(b))-Number(pinned(a)))
  const cards=!query&&selected==='all'&&sort.value==='new'?grouped(matched):matched
  const pages=Math.ceil(cards.length/pageSize)
  page=Math.max(0,Math.min(page,pages-1))
@@ -330,6 +362,9 @@ function render(){
  $('#empty p').textContent=allItems.length?'Try a different name or filter.':'Send a file or note from any connected device.'
  $('#clear').hidden=!allItems.length
  const previous=new Map([...itemsBox.children].map(el=>[el.dataset.id,el]))
+ for(const el of previous.values()){
+  if(el.dataset.id)el.querySelector('.pin').setAttribute('aria-pressed',String(pins.has(el.dataset.id.slice(0,36))))
+ }
  const expanded=new Set([...itemsBox.querySelectorAll('.bundle[open]')].map(card=>card.dataset.bundle))
  itemsBox.replaceChildren(...cards.slice(page*pageSize,(page+1)*pageSize).map(item=>
   Array.isArray(item)?bundleCard(item,expanded.has(item[0].bundle)):previous.get(item.id)||row(item)))
@@ -841,6 +876,14 @@ function row(item){
   link.download=name
   actions.append(link)
  }
+ const pin=element('button','')
+ pin.className='pin'
+ pin.append(icon('pin'))
+ label(pin,'Pin '+(isText?'text note':name)+' in this browser')
+ pin.setAttribute('aria-pressed',String(pinned(item)))
+ pin.setAttribute('aria-describedby','cleanup')
+ pin.onclick=()=>togglePin(item)
+ actions.append(pin)
  const remove=element('button','')
  label(remove,'Remove '+(isText?'text note':name))
  remove.append(icon('trash'))
@@ -869,6 +912,9 @@ async function refresh(){
  try{
   const response=await request('/api')
   if(started!==generation)return
+  const days=Number(response.headers.get('X-Keep-Days'))
+  $('#cleanup').hidden=!days
+  $('#cleanup').textContent=days?'The host permanently deletes items older than '+days+(days===1?' day':' days')+', including pinned items.':''
   const [used,limit,pending]=response.headers.get('X-Storage').split(',').map(Number)
   $('#storage').textContent=sizeLabel(used)+(limit?' of '+sizeLabel(limit):'')+' used'+(pending?' · '+sizeLabel(pending)+' unfinished':'')
   const [id,remembered]=response.headers.get('X-Browser').split('-')

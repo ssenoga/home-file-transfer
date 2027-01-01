@@ -279,8 +279,29 @@ def check_bundle(sender, receiver):
     assert receiver.locator("article:visible").count() == 1
 
 
+def check_pins(page, other):
+    assert "14 days" in page.inner_text("#cleanup")
+    note = page.locator('article:has-text("While away") .pin')
+    note.click()
+    assert page.locator("#items > article:first-child .pin").get_attribute("aria-pressed") == "true"
+    page.reload()
+    page.wait_for_selector('#items > article:first-child:has-text("While away") .pin[aria-pressed=true]')
+    other.reload()
+    other.wait_for_selector('article:has-text("While away") .pin[aria-pressed=false]')
+    note.click()
+    assert page.locator("#items > .bundle:first-child").is_visible()
+    page.click(".bundle summary")
+    page.click('[aria-label="Pin packing.txt in this browser"]')
+    assert page.locator(".bundle article").first.locator("strong").inner_text() == "packing.txt"
+    page.fill('[type="search"]', "packing.txt")
+    assert page.locator(".pin").get_attribute("aria-pressed") == "true"
+    page.click(".pin")
+    assert page.locator(".pin").get_attribute("aria-pressed") == "false"
+
+
 def run(server, home, loopback):
     lines = server.stdout
+    assert next(lines).startswith("Cleanup enabled.")
     if not next(lines).startswith("Verify "):
         raise RuntimeError("Host startup output was unexpected")
     fingerprint = next(lines).strip().replace(":", "").lower()
@@ -312,6 +333,7 @@ def run(server, home, loopback):
         check_background_arrival(page, phone, url)
         check_trash(page, png)
         check_bundle(page, phone)
+        check_pins(page, phone)
         browser.close()
 
 
@@ -329,7 +351,8 @@ if not args.loopback and not (
     parser.error("Use an isolated Ubuntu Actions runner or a loopback-only test build.")
 with tempfile.TemporaryDirectory() as home:
     with subprocess.Popen(
-        [args.binary], env={**os.environ, "HOME": home}, stdout=subprocess.PIPE, text=True
+        [args.binary], env={**os.environ, "HOME": home, "HOMEDROP_KEEP_DAYS": "14"},
+        stdout=subprocess.PIPE, text=True
     ) as server:
         try:
             run(server, Path(home), args.loopback)

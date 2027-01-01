@@ -21,6 +21,7 @@ pub struct Storage {
     pub used: u64,
     pub pending: u64,
     pub limit: u64,
+    pub keep_days: Option<u32>,
     pub trash: crate::trash::Trash,
 }
 

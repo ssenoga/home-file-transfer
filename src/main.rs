@@ -151,6 +151,9 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
         h.insert("x-browser", browser.parse().unwrap());
         if inbox {
             let storage = s.storage.lock().unwrap();
+            if let Some(days) = storage.keep_days {
+                h.insert("x-keep-days", days.into());
+            }
             h.insert(
                 "x-storage",
                 format!("{},{},{}", storage.used, storage.limit, storage.pending)

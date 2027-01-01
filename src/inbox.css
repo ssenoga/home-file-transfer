@@ -127,6 +127,9 @@ button.cover:hover{filter:brightness(.96)}
 .data small{font-size:12px;margin-top:4px;font-variant-numeric:tabular-nums}
 .actions{display:flex;align-items:center;flex:none}
 .actions>*,.square{padding:6px;min-height:36px;min-width:34px;color:var(--muted)}
+#cleanup{color:var(--muted);font-size:13px;margin-bottom:12px}
+.pin[aria-pressed=true]{background:var(--pale);color:var(--blue)}
+.pin[aria-pressed=true] .icon{fill:currentColor}
 .actions .action{color:var(--blue)}
 .actions .remove:hover{background:#fff1f1}
 .actions .icon{width:18px}
@@ -206,7 +209,7 @@ textarea{min-height:72px;margin:3px 0}#usage{grid-column:1/-1;grid-row:2;border:
 }
 @media(max-width:475px){.toolbar{display:grid;grid-template-columns:1fr;gap:6px}#kind{justify-content:space-between;border-bottom:1px solid var(--line)}.tools{justify-content:space-between;padding-bottom:5px}}
 @media(max-width:420px){#take-photo span{display:none}}
-@media(max-width:355px){.file-actions button{font-size:12px}.grid .data strong{font-size:13px}.viewer-bar{gap:2px}#gallery-controls{gap:2px}}
+@media(max-width:355px){.grid .actions>*{min-width:30px}.file-actions button{font-size:12px}.grid .data strong{font-size:13px}.viewer-bar{gap:2px}#gallery-controls{gap:2px}}
 
 @media(min-width:801px){
  #composer{position:sticky;top:16px;max-height:calc(100dvh - 32px);overflow:auto}

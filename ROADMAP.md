@@ -21,7 +21,7 @@ Recover accidentally deleted items, group related files and make saved content e
 
 - [x] Add Undo, restore and permanent deletion for manual removals. Show storage use and allow a configurable recovery period. Keep scheduled expiry separate.
 - [x] Group files sent together in one expandable card with an optional caption and Download all. Keep individual files searchable.
-- [ ] Pin links, notes and documents. Decide whether pins are shared and show how automatic cleanup affects them.
+- [x] Pin links, notes and documents per browser profile. Show the host's scheduled cleanup period when enabled. Pins still expire with the original items.
 - [ ] Search full notes on the host, including matches beyond the first 320 bytes.
 - [ ] Add searchable clipboard history for explicitly shared items, with copy, pin and expiry controls.
 

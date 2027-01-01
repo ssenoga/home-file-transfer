@@ -86,6 +86,7 @@ Both features start off. Startup uses your desktop session, so you do not need t
 
 Quick share stays visible beside the inbox as you scroll on desktop. On smaller screens it scrolls with the page.
 
+- **Pin a file, link or note** with the pushpin beside its actions. Select it again to unpin. Pins appear first in this browser profile at the same host address, including in search results. Pinning a file inside a bundle moves the bundle up and puts that file first inside it. Pins do not prevent deletion or scheduled cleanup.
 - **Send a bundle** by choosing or dropping several files together. Add an optional caption and select **Send files**. In **All** with newest first, expand the card to see the files or choose **Download all** for a ZIP up to 256 MiB. Search, filters and other sort orders show individual files. Folders still upload as a single ZIP.
 - Files appear as they finish uploading. A bundle becomes a card once it has two files in the inbox. **Resume** in the same tab keeps the group and caption. Selecting files again after a reload starts a new group.
 - **Take a photo** with the camera button in Quick share on a phone. Depending on your browser, this opens the camera or an image picker. Review the photo and select **Send image** or **Cancel**. Both keep your text draft. Use **Choose files** for images your browser can't preview.

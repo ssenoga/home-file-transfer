@@ -74,6 +74,7 @@ pub fn schedule(s: &Share) -> io::Result<()> {
     if let Some(days) = days_setting("HOMEDROP_TRASH_DAYS")? {
         s.storage.lock().unwrap().trash.days = days;
     }
+    s.storage.lock().unwrap().keep_days = keep_days;
     let pending = s.clone();
     tokio::spawn(async move {
         loop {
