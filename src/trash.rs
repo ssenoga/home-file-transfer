@@ -76,7 +76,10 @@ pub struct Listing {
     items: Vec<Deleted>,
 }
 
-pub async fn list(State(s): State<Share>) -> Json<Listing> {
+pub async fn list(
+    State(s): State<Share>,
+    axum::Extension(session): axum::Extension<crate::Session>,
+) -> Json<Listing> {
     let store = s.storage.lock().unwrap();
     let items = store
         .trash
@@ -88,6 +91,12 @@ pub async fn list(State(s): State<Share>) -> Json<Listing> {
             key: key.clone(),
             item: item.clone(),
         })
+        .map(|mut deleted| {
+            if !session.permissions.download {
+                deleted.item.hide_text();
+            }
+            deleted
+        })
         .collect();
     Json(Listing {
         days: store.trash.days,
@@ -97,6 +106,7 @@ pub async fn list(State(s): State<Share>) -> Json<Listing> {
 
 pub async fn remove(
     State(s): State<Share>,
+    axum::Extension(session): axum::Extension<crate::Session>,
     Query(Key { id }): Query<Key>,
 ) -> Result<Json<Deleted>, Status> {
     if !valid(&id) {
@@ -123,7 +133,7 @@ pub async fn remove(
         return Err(disk(e));
     }
     store.untrack(&id);
-    let item = Item {
+    let mut item = Item {
         expires: crate::deadline(&id),
         group,
         id,
@@ -133,6 +143,9 @@ pub async fn remove(
     };
     store.trash.items.insert(key.clone(), item.clone());
     s.revision.fetch_add(1, Ordering::Release);
+    if !session.permissions.download {
+        item.hide_text();
+    }
     Ok(Json(Deleted { key, item }))
 }
 
@@ -210,7 +223,9 @@ async fn recovery_survives_restart_and_preserves_existing_items() {
     let id = format!("{}-t", Uuid::new_v4());
     let path = dir.path().join(&id);
     fs::write(&path, "hello").unwrap();
-    let deleted = remove(State(s.clone()), Query(Key { id })).await.unwrap();
+    let deleted = remove(State(s.clone()), crate::test_session(&s), Query(Key { id }))
+        .await
+        .unwrap();
     let query = || {
         Query(Selection {
             key: deleted.key.clone(),
@@ -218,7 +233,7 @@ async fn recovery_survives_restart_and_preserves_existing_items() {
     };
     *s.storage.lock().unwrap() = Storage::load(dir.path()).unwrap();
     expire(&s);
-    let listing = list(State(s.clone())).await;
+    let listing = list(State(s.clone()), crate::test_session(&s)).await;
     assert_eq!(listing.items[0].item.preview.as_deref(), Some("hello"));
     assert_eq!(s.storage.lock().unwrap().used, 5);
     fs::write(&path, "new").unwrap();

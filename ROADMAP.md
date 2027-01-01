@@ -1,6 +1,6 @@
 # HomeDrop release milestones
 
-[HomeDrop](README.md) is at v0.6.0. The v0.7.0 and v0.8.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
+[HomeDrop](README.md) is at v0.6.0. The v0.7.0 through v0.9.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
 
 ## v0.7.0 — Everyday sharing
 
@@ -29,9 +29,9 @@ Recover accidentally deleted items, group related files and make saved content e
 
 Let hosts control who can join and what each device can do. Give guests a way to contribute without exposing the inbox.
 
-- [ ] Issue temporary upload-only guest QR codes with size limits, expiry and host revocation. Verify guests cannot list, read or remove items.
-- [ ] Show friendly device names, sender labels and online status. Keep system hostnames private and use authenticated sessions to identify devices.
-- [ ] Add host approval, per-device permissions for browsing, uploading, downloading and deleting, and a history of access.
+- [x] Issue temporary upload-only guest QR codes with size limits, expiry and host revocation. Verify guests cannot list, read or remove items.
+- [x] Show friendly device names, sender labels and online status. Keep system hostnames private and use authenticated sessions to identify devices.
+- [x] Add host approval, per-device permissions for browsing, uploading, downloading and deleting, and a history of access.
 
 ## v1.0.0 — Personal delivery
 

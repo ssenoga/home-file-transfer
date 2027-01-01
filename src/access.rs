@@ -8,21 +8,82 @@ use std::{
 use uuid::Uuid;
 
 pub const LIFETIME: u64 = 30 * 86400;
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permissions {
+    pub browse: bool,
+    pub upload: bool,
+    pub download: bool,
+    pub delete: bool,
+}
+
+impl Default for Permissions {
+    fn default() -> Self {
+        Self {
+            browse: true,
+            upload: true,
+            download: true,
+            delete: true,
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Device {
     pub name: String,
     pub expires: u64,
     pub trusted: bool,
+    #[serde(default)]
+    pub permissions: Permissions,
+    #[serde(skip)]
+    pub pending: bool,
+    #[serde(skip)]
+    pub remaining: Option<u64>,
+    #[serde(skip)]
+    pub seen: Option<Instant>,
+}
+
+impl Device {
+    pub fn online(&self) -> bool {
+        self.seen.is_some_and(|t| t.elapsed().as_secs() < 15)
+    }
+
+    pub fn allows(&self, path: &str, method: &axum::http::Method) -> bool {
+        use axum::http::Method;
+        let p = self.permissions;
+        let read = matches!(*method, Method::GET | Method::HEAD);
+        match path {
+            "/api/session" | "/api/logout" => true,
+            _ if self.pending => false,
+            "/api/remember" => self.remaining.is_none(),
+            "/api/pair" => p == Permissions::default(),
+            "/api" if *method == Method::POST => p.upload,
+            "/api" => read && p.browse,
+            "/api/transfer" => p.browse && p.upload,
+            "/api/item" if *method == Method::DELETE => p.browse && p.delete,
+            "/api/item" | "/api/image" | "/api/search" => p.browse && p.download,
+            "/api/trash" => p.browse && p.delete,
+            _ => false,
+        }
+    }
+}
+
+pub struct Guest {
+    pub token: Uuid,
+    pub expires: u64,
+    pub limit: u64,
 }
 
 #[derive(Default)]
 pub struct Access {
     pub code: String,
+    pub approval: bool,
+    pub guest: Option<Guest>,
+    pub history: std::collections::VecDeque<(u64, String)>,
     pub pairing: Option<(Uuid, Instant)>,
     pub devices: BTreeMap<String, Device>,
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -89,14 +150,60 @@ impl Access {
         }
         false
     }
-    pub fn issue(&mut self) -> String {
+    pub fn record(&mut self, event: String) {
+        self.history.push_front((now(), event));
+        self.history.truncate(100);
+    }
+
+    pub fn login(&mut self, value: &str) -> Option<String> {
+        let guest = if self
+            .guest
+            .as_ref()
+            .is_some_and(|g| g.expires > now() && g.token.to_string() == value)
+        {
+            self.guest.take()
+        } else if self.accept(value) {
+            None
+        } else {
+            return None;
+        };
+        Some(self.issue(guest))
+    }
+
+    fn issue(&mut self, guest: Option<Guest>) -> String {
         self.devices.retain(|_, d| d.expires > now());
         let token = Uuid::new_v4().to_string();
+        let id = digest(&token);
+        let pending = guest.is_none() && self.approval;
+        let name = if guest.is_some() { "Guest" } else { "Browser" };
+        self.record(format!(
+            "{name} {} {}",
+            &id[..8],
+            if pending {
+                "requested access"
+            } else {
+                "joined"
+            }
+        ));
         self.devices.insert(
-            digest(&token),
+            id,
             Device {
-                name: "Temporary browser".into(),
-                expires: now() + 86400,
+                name: name.into(),
+                pending,
+                seen: Some(Instant::now()),
+                remaining: guest.as_ref().map(|g| g.limit),
+                permissions: if guest.is_some() {
+                    Permissions {
+                        browse: false,
+                        upload: true,
+                        download: false,
+                        delete: false,
+                    }
+                } else {
+                    Permissions::default()
+                },
+                expires: guest
+                    .map_or_else(|| now() + if pending { 300 } else { 86400 }, |g| g.expires),
                 trusted: false,
             },
         );
@@ -105,25 +212,39 @@ impl Access {
     pub fn valid(&self, id: &str) -> bool {
         self.devices.get(id).is_some_and(|d| d.expires > now())
     }
-    pub fn remember(&mut self, dir: &Path, id: &str, name: String) -> io::Result<()> {
-        if !self.valid(id) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        let previous = self
+    pub fn update(
+        &mut self,
+        dir: &Path,
+        id: &str,
+        edit: impl FnOnce(&mut Device),
+    ) -> io::Result<()> {
+        let device = self
             .devices
-            .insert(
-                id.into(),
-                Device {
-                    name,
-                    expires: now() + LIFETIME,
-                    trusted: true,
-                },
-            )
-            .unwrap();
-        if let Err(e) = self.save(dir) {
+            .get_mut(id)
+            .filter(|d| d.expires > now() && d.remaining.is_none())
+            .ok_or(io::ErrorKind::PermissionDenied)?;
+        let previous = device.clone();
+        edit(device);
+        if device.trusted
+            && let Err(e) = self.save(dir)
+        {
             self.devices.insert(id.into(), previous);
             return Err(e);
         }
+        Ok(())
+    }
+
+    pub fn remember(&mut self, dir: &Path, id: &str, name: String) -> io::Result<()> {
+        self.update(dir, id, |d| {
+            d.name = name;
+            d.trusted = true;
+            d.expires = now() + LIFETIME;
+        })?;
+        self.record(format!(
+            "{} remembered as {}",
+            &id[..8],
+            self.devices[id].name
+        ));
         Ok(())
     }
     pub fn remove(&mut self, dir: &Path, id: &str, rotate: bool) -> io::Result<()> {
@@ -147,6 +268,14 @@ impl Access {
             }
             return Err(e);
         }
+        let event = if device.pending {
+            "Request closed"
+        } else if rotate {
+            "Revoked"
+        } else {
+            "Session ended"
+        };
+        self.record(format!("{} · {} · {event}", device.name, &id[..8]));
         Ok(())
     }
 }
@@ -159,9 +288,9 @@ fn remembers_only_selected_devices_and_revokes_individually() {
         code: "original".into(),
         ..Default::default()
     };
-    let one = digest(&a.issue());
-    let two = digest(&a.issue());
-    let temp = digest(&a.issue());
+    let one = digest(&a.issue(None));
+    let two = digest(&a.issue(None));
+    let temp = digest(&a.issue(None));
     for id in [&one, &two] {
         a.remember(path, id, "Laptop".into()).unwrap();
     }

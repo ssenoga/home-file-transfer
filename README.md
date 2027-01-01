@@ -8,7 +8,7 @@ One computer runs HomeDrop and stores the shared inbox. This computer is the **h
 
 **Upgrading from HTTP?** Restart the host and update bookmarks to the printed `https://` address. Existing shared files stay in place. Consider rotating your old code using the instructions below.
 
-> Use a trusted private network. HTTPS encrypts transfers. Verify the host certificate before joining. Everyone with access can read, add and remove items. Keep the code and QR private. Never forward port 8787 on your router.
+> Use a trusted private network. HTTPS encrypts transfers. Verify the host certificate before joining. Full access allows reading, adding and removing items. Keep the code and QR private. Never forward port 8787 on your router.
 
 ![Sample inbox with image thumbnails, documents and a note](docs/inbox.png)
 
@@ -61,17 +61,34 @@ For terminal hosting on Linux and macOS, use `cargo run --locked` or the install
 1. Look in the host window or terminal for a web address and a 10-character access code. Keep the host running.
 2. Open the **exact address printed by the host**, including `https://` and `:8787`, in a browser on each device. The other device needs no installation.
 3. HomeDrop creates a self-signed certificate for each host IP. If your browser warns, inspect the certificate details and compare its full SHA-256 fingerprint with the one in the host window or terminal. Stop if you cannot verify a match. The certificate can change when the IP changes.
-4. Enter the **same code** on both devices and select **Connect**. Either device can send first.
+4. Enter the **same code** on both devices and select **Connect**. On the development branch, give the browser an optional name and approve new connections in the desktop host window.
 
 ### Pair with a camera
 
-Select **Pair a device** in a connected browser. Scan the QR code on another device and verify the certificate as above. Each QR works once for two minutes. Generating another invalidates the previous one. Closing the dialog hides the code but does not revoke it. If scanning fails, use the address and access code.
+Select **Pair a device** in a browser with full access. Scan the QR code on another device and verify the certificate as above. Each QR works once for two minutes. Generating another invalidates the previous one. Closing the dialog hides the code but does not revoke it. If scanning fails, use the address and access code.
 
 ## Remember or revoke a browser
 
 Open **Device settings** beside **Pair a device** to see the eight-character browser ID, manage alerts or sign out. On a private computer, select **Remember browser** and give it a name to keep access for 30 days at the same host address. Temporary sessions expire after 24 hours or when the host restarts. Choose **Sign out** to forget this browser immediately.
 
-In the host desktop window, open **Manage devices**. Match the ID, select **Revoke**, then **Confirm revoke**. HomeDrop rejects future requests from that session, changes the shared access code and invalidates pending QR codes. Other sessions stay connected. Use **Show** to see the new code. Revocation cannot erase previously received copies. If a computer has multiple browser profiles, revoke each affected ID.
+In the host desktop window, open **Manage devices**. Match the ID, select **Revoke**, then **Confirm revoke**. HomeDrop rejects future requests from that session, changes the shared access code and invalidates the regular pairing QR. Other sessions stay connected. Use **Show** to see the new code. Revocation cannot erase previously received copies. If a computer has multiple browser profiles, revoke each affected ID.
+
+### Device management on the development branch
+
+In the desktop host window, open **Manage devices**. For a new code or pairing request, compare the eight-character ID on the waiting screen, choose permissions and select **Approve** or **Deny** within five minutes. Browser names are self-chosen. Check the ID even when you recognize the name. Terminal hosting still accepts the code or pairing QR immediately with full access. Use `--desktop --host` for approval and guest controls.
+
+- **Browse** shows filenames, captions, sender labels, sizes and timestamps. Switch it off to allow uploads alone or pause all access.
+- **Upload** allows sending files and notes. Upload-only sessions send files individually without pause or resume.
+- **Download** adds file contents, image previews, note text, full-note search and ZIP downloads.
+- **Delete** allows removal, recovery and permanent deletion. Both Download and Delete require Browse.
+
+Adjust permissions at any time. Remembered browsers keep their permissions across restarts. Changes apply to future requests. **Online** means an authenticated request arrived within the last 15 seconds. Background tabs may appear offline. **Access history** shows up to 100 recent events since hosting started. New items retain the sender’s name and browser ID at upload time. HomeDrop does not collect system hostnames for these labels.
+
+### Invite a guest
+
+Under **Manage devices → Upload-only guest QR**, set a total allowance in MiB and a lifetime in minutes, then choose **Create new QR**. The defaults are 100 MiB and 15 minutes. Verify the certificate before joining. Each QR works once and grants upload access immediately. The deadline starts at creation and includes upload time. Creating a replacement cancels the unused invitation. Use **Cancel invitation** before scanning or **Revoke** beside a connected guest afterward. Guest revocation leaves the shared access code unchanged.
+
+The [guest upload page](docs/guest-upload.png) shows the remaining allowance and deadline. Guests cannot browse the inbox, retrieve uploads, delete items, remember a session or pair another browser. Restarting the host ends guest access. Completed uploads stay in the inbox.
 
 ## Optional startup and alerts
 
@@ -131,7 +148,7 @@ Completed downloads support HTTP byte ranges. Use your browser’s download mana
 
 ### Recover removed items on the development branch
 
-After removing a file or note, select **Undo** or open **Recently deleted** beside storage usage. Anyone with inbox access can see the list, restore items or choose **Delete forever**. Recoverable items still count toward the storage limit. Permanent deletion cannot be undone.
+After removing a file or note, select **Undo** or open **Recently deleted** beside storage usage. Browsers with delete permission can see the list, restore items or choose **Delete forever**. Recoverable items still count toward the storage limit. Permanent deletion cannot be undone.
 
 The host keeps manually removed items for seven days by default and checks for expiry at startup and hourly. Set `HOMEDROP_TRASH_DAYS` to a positive whole number before starting the host to change this period. Shortening it can permanently delete existing recoverable items on startup.
 

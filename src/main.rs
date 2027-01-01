@@ -6,7 +6,7 @@ mod images;
 mod storage;
 mod trash;
 use axum::{
-    Router,
+    Extension, Router,
     body::Body,
     extract::{Query, Request, State},
     http::{HeaderMap, Method, StatusCode as Status, header},
@@ -135,32 +135,31 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
     if !matches!(*req.method(), Method::GET | Method::HEAD) && !h.contains_key("x-share") {
         return Err(Status::FORBIDDEN);
     }
-    let inbox = req.uri().path() == "/api";
-    let mut browser = None;
+    let inbox = req.uri().path() == "/api" && req.method() == Method::GET;
+    let mut req = req;
     if req.uri().path().starts_with("/api") {
-        let id = access::digest(token(h)?);
-        let access = s.access.lock().unwrap();
-        if !access.valid(&id) {
-            return Err(Status::UNAUTHORIZED);
-        }
-        browser = Some(format!("{}-{}", &id[..8], access.devices[&id].trusted));
+        let id = access::digest(token(req.headers())?);
+        let session = Session::authorize(
+            &mut s.access.lock().unwrap(),
+            id,
+            req.uri().path(),
+            req.method(),
+        )?;
+        req.extensions_mut().insert(session);
     }
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    if let Some(browser) = browser {
-        h.insert("x-browser", browser.parse().unwrap());
-        if inbox {
-            let storage = s.storage.lock().unwrap();
-            if let Some(days) = storage.keep_days {
-                h.insert("x-keep-days", days.into());
-            }
-            h.insert(
-                "x-storage",
-                format!("{},{},{}", storage.used, storage.limit, storage.pending)
-                    .parse()
-                    .unwrap(),
-            );
+    if inbox {
+        let storage = s.storage.lock().unwrap();
+        if let Some(days) = storage.keep_days {
+            h.insert("x-keep-days", days.into());
         }
+        h.insert(
+            "x-storage",
+            format!("{},{},{}", storage.used, storage.limit, storage.pending)
+                .parse()
+                .unwrap(),
+        );
     }
     h.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
@@ -171,16 +170,92 @@ async fn guard(State(s): State<Share>, req: Request, next: Next) -> Result<Respo
 async fn login(
     State(s): State<Share>,
     headers: HeaderMap,
+    name: String,
 ) -> Result<[(header::HeaderName, String); 1], Status> {
+    let name = name.trim();
+    if name.chars().count() > 40 || name.chars().any(char::is_control) {
+        return Err(Status::BAD_REQUEST);
+    }
     let mut access = s.access.lock().unwrap();
-    if !headers
+    let token = headers
         .get("x-share")
         .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| access.accept(v))
-    {
-        return Err(Status::UNAUTHORIZED);
+        .and_then(|value| access.login(value))
+        .ok_or(Status::UNAUTHORIZED)?;
+    let device = access.devices.get_mut(&access::digest(&token)).unwrap();
+    if !name.is_empty() && device.remaining.is_none() {
+        device.name = name.into();
     }
-    Ok(cookie(&access.issue(), ""))
+    Ok(cookie(&token, ""))
+}
+
+#[derive(Clone, Serialize)]
+struct Session {
+    #[serde(skip)]
+    id: String,
+    browser: String,
+    name: String,
+    trusted: bool,
+    pending: bool,
+    permissions: access::Permissions,
+    remaining: Option<u64>,
+    expires: u64,
+}
+
+impl Session {
+    fn authorize(
+        access: &mut access::Access,
+        id: String,
+        path: &str,
+        method: &Method,
+    ) -> Result<Self, Status> {
+        if !access.valid(&id) {
+            return Err(Status::UNAUTHORIZED);
+        }
+        let device = access.devices.get_mut(&id).unwrap();
+        if !device.allows(path, method) {
+            return Err(Status::FORBIDDEN);
+        }
+        let returning = !device.online();
+        device.seen = Some(std::time::Instant::now());
+        let session = Session {
+            browser: id[..8].into(),
+            name: device.name.clone(),
+            trusted: device.trusted,
+            pending: device.pending,
+            permissions: device.permissions,
+            remaining: device.remaining,
+            expires: device.expires,
+            id,
+        };
+        if returning {
+            access.record(format!("{} reconnected", session.sender()));
+        }
+        Ok(session)
+    }
+
+    fn sender(&self) -> String {
+        format!("{} · {}", self.name, self.browser)
+    }
+
+    fn uploader<'a>(
+        &self,
+        access: &'a mut access::Access,
+    ) -> Result<&'a mut access::Device, Status> {
+        access
+            .devices
+            .get_mut(&self.id)
+            .filter(|d| d.expires > access::now() && !d.pending && d.permissions.upload)
+            .ok_or(Status::FORBIDDEN)
+    }
+}
+
+#[cfg(test)]
+fn test_session(s: &Share) -> Extension<Session> {
+    let mut a = s.access.lock().unwrap();
+    let code = a.code.clone();
+    let id = access::digest(&a.login(&code).unwrap());
+    Extension(Session::authorize(&mut a, id, "/api", &Method::GET).unwrap())
 }
 
 #[derive(Clone, Serialize)]
@@ -193,6 +268,14 @@ struct Item {
     expires: Option<u64>,
     #[serde(flatten)]
     group: Option<storage::Bundle>,
+}
+
+impl Item {
+    fn hide_text(&mut self) {
+        if self.preview.is_some() {
+            self.preview = Some("Text note".into());
+        }
+    }
 }
 
 // Keep the original deadline in the filename across restarts and restores.
@@ -235,7 +318,11 @@ fn disk(e: io::Error) -> Status {
     }
 }
 
-async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, Status> {
+async fn list(
+    State(s): State<Share>,
+    Extension(session): Extension<Session>,
+    headers: HeaderMap,
+) -> Result<Response, Status> {
     storage::expire_notes(&s);
     let revision = s.revision.load(Ordering::Acquire).to_string();
     if headers
@@ -243,6 +330,17 @@ async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, St
         .is_some_and(|v| v == revision.as_str())
     {
         return Ok(Status::NO_CONTENT.into_response());
+    }
+    if !session.permissions.download {
+        let mut items = tokio::task::spawn_blocking(move || read_inbox(&s.dir))
+            .await
+            .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+            .map_err(disk)?;
+        items.retain(|i| !expired(&i.id));
+        for item in &mut items {
+            item.hide_text();
+        }
+        return Ok(([("x-inbox-version", revision)], axum::Json(items)).into_response());
     }
     let mut listing = s.listing.lock().await;
     let current = s.revision.load(Ordering::Acquire);
@@ -390,13 +488,19 @@ struct Upload {
 // Charge a streamed upload before each write, including while the request is suspended.
 struct Reservation<'a> {
     share: &'a Share,
+    session: &'a Session,
     bytes: u64,
 }
 
 impl Reservation<'_> {
     fn reserve(&mut self, len: u64) -> Result<(), Status> {
+        let mut access = self.share.access.lock().unwrap();
+        let device = self.session.uploader(&mut access)?;
         let mut store = self.share.storage.lock().unwrap();
         store.check_space(len)?;
+        if let Some(left) = &mut device.remaining {
+            *left = left.checked_sub(len).ok_or(Status::PAYLOAD_TOO_LARGE)?;
+        }
         store.used += len;
         self.bytes += len;
         Ok(())
@@ -406,6 +510,14 @@ impl Reservation<'_> {
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
         if self.bytes != 0 {
+            let mut access = self.share.access.lock().unwrap();
+            if let Some(left) = access
+                .devices
+                .get_mut(&self.session.id)
+                .and_then(|d| d.remaining.as_mut())
+            {
+                *left += self.bytes;
+            }
             self.share.storage.lock().unwrap().used -= self.bytes;
         }
     }
@@ -413,6 +525,7 @@ impl Drop for Reservation<'_> {
 
 async fn upload(
     State(s): State<Share>,
+    Extension(session): Extension<Session>,
     Query(q): Query<Upload>,
     mut body: Body,
 ) -> Result<(Status, String), Status> {
@@ -431,6 +544,7 @@ async fn upload(
     }
     let mut reservation = Reservation {
         share: &s,
+        session: &session,
         bytes: 0,
     };
     let tmp = tempfile::NamedTempFile::new_in(&s.dir).map_err(disk)?;
@@ -449,6 +563,8 @@ async fn upload(
         }
     }
     file.flush().await.map_err(disk)?;
+    let mut access = s.access.lock().unwrap();
+    session.uploader(&mut access)?;
     let mut store = s.storage.lock().unwrap();
     store.check_space(0)?;
     if let Some(hours) = q.hours {
@@ -457,8 +573,15 @@ async fn upload(
             .map_or(hours, |days| hours.min(u64::from(days) * 24));
         id.push_str(&format!("-{}", trash::now() + hours * 3_600_000));
     }
-    tmp.persist_noclobber(s.dir.join(&id))
-        .map_err(|e| disk(e.error))?;
+    let group = storage::Bundle {
+        sender: session.sender(),
+        ..Default::default()
+    };
+    group.save(&s.dir, &id).map_err(disk)?;
+    if let Err(e) = tmp.persist_noclobber(s.dir.join(&id)) {
+        storage::Bundle::clear(&s.dir, &id);
+        return Err(disk(e.error));
+    }
     store.track(&id);
     reservation.bytes = 0;
     s.revision.fetch_add(1, Ordering::Release);
@@ -564,6 +687,7 @@ async fn host(
     }
     let (tls, fingerprint) = hosting::tls(&dir, &ip.to_string()).await?;
     let share = Share::new(dir, code.clone(), host.clone());
+    share.access.lock().unwrap().approval = events.is_some();
     share.access.lock().unwrap().load(&share.dir)?;
     *share.storage.lock().unwrap() = storage::Storage::load(&share.dir)?;
     hosting::schedule(&share)?;
@@ -607,6 +731,10 @@ async fn host(
         )
         .route("/api/transfer", get(storage::status).post(storage::chunk))
         .route("/login", post(login))
+        .route(
+            "/api/session",
+            get(async |Extension(session): Extension<Session>| axum::Json(session)),
+        )
         .route("/api/pair", post(pair))
         .route("/api/remember", post(remember))
         .route("/api/logout", post(logout))
@@ -654,7 +782,7 @@ async fn inbox_round_trip() {
     let mut headers = HeaderMap::new();
     headers.insert("x-inbox-version", "1".parse().unwrap());
     assert_eq!(
-        list(State(s.clone()), headers.clone())
+        list(State(s.clone()), test_session(&s), headers.clone())
             .await
             .unwrap()
             .status(),
@@ -663,6 +791,7 @@ async fn inbox_round_trip() {
     let bytes = &b"\x00\xffHello"[..];
     let result = upload(
         State(s.clone()),
+        test_session(&s),
         Query(Upload {
             name: Some("report 📄.bin".into()),
             hours: None,
@@ -672,16 +801,11 @@ async fn inbox_round_trip() {
     .await;
     let (status, uid) = result.unwrap();
     assert_eq!(status, Status::CREATED);
-    let response = list(State(s.clone()), headers).await.unwrap();
-    assert_eq!(response.headers()["x-inbox-version"], "2");
-    let id = std::fs::read_dir(dir.path())
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .file_name()
-        .into_string()
+    let response = list(State(s.clone()), test_session(&s), headers)
+        .await
         .unwrap();
+    assert_eq!(response.headers()["x-inbox-version"], "2");
+    let id = read_inbox(dir.path()).unwrap().pop().unwrap().id;
     assert!(id.starts_with(&uid));
     let partial = download(
         State(s.clone()),
@@ -711,14 +835,15 @@ async fn inbox_round_trip() {
         axum::body::to_bytes(file.into_body(), 100).await.unwrap(),
         bytes
     );
-    let deleted = trash::remove(State(s.clone()), Query(Key { id }))
+    let deleted = trash::remove(State(s.clone()), crate::test_session(&s), Query(Key { id }))
         .await
         .unwrap();
     assert_eq!(deleted.item.size, bytes.len() as u64);
     assert!(read_inbox(dir.path()).unwrap().is_empty());
     assert_eq!(s.revision.load(Ordering::Acquire), 3);
     let too_large = upload(
-        State(s),
+        State(s.clone()),
+        test_session(&s),
         Query(Upload {
             name: None,
             hours: None,
@@ -764,14 +889,17 @@ async fn pending_upload_reserves_quota_until_cancelled() {
     let dir = tempfile::tempdir().unwrap();
     let s = Share::new(dir.path().into(), String::new(), String::new());
     s.storage.lock().unwrap().limit = 5;
+    let session = test_session(&s);
     let mut pending = Reservation {
         share: &s,
+        session: &session,
         bytes: 0,
     };
     pending.reserve(3).unwrap();
     let send = || {
         upload(
             State(s.clone()),
+            test_session(&s),
             Query(Upload {
                 name: None,
                 hours: None,
@@ -801,7 +929,7 @@ async fn search_long_notes_across_preview_boundary() {
             .0,
         std::slice::from_ref(&id)
     );
-    let _deleted = trash::remove(State(s.clone()), Query(Key { id }))
+    let _deleted = trash::remove(State(s.clone()), crate::test_session(&s), Query(Key { id }))
         .await
         .unwrap();
     assert!(
@@ -819,6 +947,7 @@ async fn timed_notes_expire_after_restart_even_in_trash() {
     let send = |hours| {
         upload(
             State(s.clone()),
+            test_session(&s),
             Query(Upload {
                 name: None,
                 hours: Some(hours),
@@ -834,6 +963,7 @@ async fn timed_notes_expire_after_restart_even_in_trash() {
     assert!(end > trash::now() && end <= trash::now() + 3_600_000);
     let deleted = trash::remove(
         State(s.clone()),
+        test_session(&s),
         Query(Key {
             id: item.id.clone(),
         }),
@@ -846,6 +976,7 @@ async fn timed_notes_expire_after_restart_even_in_trash() {
             .unwrap(),
     );
     let old = format!("{}-t-{}", Uuid::new_v4(), trash::now() - 1000);
+    storage::Bundle::clear(&folder, &item.id);
     fs::rename(folder.join(item.id), folder.join(&old))
         .await
         .unwrap();
@@ -863,7 +994,9 @@ async fn timed_notes_expire_after_restart_even_in_trash() {
         .unwrap_err(),
         Status::NOT_FOUND
     );
-    let response = list(State(s.clone()), HeaderMap::new()).await.unwrap();
+    let response = list(State(s.clone()), test_session(&s), HeaderMap::new())
+        .await
+        .unwrap();
     assert_eq!(
         axum::body::to_bytes(response.into_body(), 128)
             .await
@@ -873,4 +1006,139 @@ async fn timed_notes_expire_after_restart_even_in_trash() {
     trash::expire(&s);
     assert_eq!(s.storage.lock().unwrap().used, 0);
     assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn guest_is_upload_only_and_shares_one_allowance_across_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Share::new(dir.path().into(), "host".into(), String::new());
+    let qr = Uuid::new_v4();
+    let session = {
+        let mut a = s.access.lock().unwrap();
+        a.approval = true;
+        a.guest = Some(access::Guest {
+            token: qr,
+            expires: access::now(),
+            limit: 5,
+        });
+        assert!(a.login(&qr.to_string()).is_none());
+        a.guest.as_mut().unwrap().expires += 120;
+        let id = access::digest(&a.login(&qr.to_string()).unwrap());
+        assert!(a.login(&qr.to_string()).is_none());
+        for path in [
+            "/api",
+            "/api/item",
+            "/api/image",
+            "/api/search",
+            "/api/transfer",
+            "/api/trash",
+            "/api/remember",
+            "/api/pair",
+        ] {
+            for method in [Method::GET, Method::HEAD, Method::DELETE, Method::POST] {
+                if path == "/api" && method == Method::POST {
+                    continue;
+                }
+                assert_eq!(
+                    Session::authorize(&mut a, id.clone(), path, &method).err(),
+                    Some(Status::FORBIDDEN),
+                    "{method} {path}"
+                );
+            }
+        }
+        Session::authorize(&mut a, id, "/api", &Method::POST).unwrap()
+    };
+    let send = || {
+        upload(
+            State(s.clone()),
+            Extension(session.clone()),
+            Query(Upload {
+                name: Some("gift.txt".into()),
+                hours: None,
+            }),
+            Body::from("abc"),
+        )
+    };
+    let mut pending = Reservation {
+        share: &s,
+        session: &session,
+        bytes: 0,
+    };
+    pending.reserve(3).unwrap();
+    assert_eq!(send().await, Err(Status::PAYLOAD_TOO_LARGE));
+    drop(pending);
+    assert_eq!(send().await.unwrap().0, Status::CREATED);
+    assert_eq!(send().await, Err(Status::PAYLOAD_TOO_LARGE));
+    let items = read_inbox(dir.path()).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].group.as_ref().unwrap().sender, session.sender());
+    s.access
+        .lock()
+        .unwrap()
+        .devices
+        .get_mut(&session.id)
+        .unwrap()
+        .expires = 0;
+    assert_eq!(send().await, Err(Status::FORBIDDEN));
+    s.access
+        .lock()
+        .unwrap()
+        .remove(dir.path(), &session.id, false)
+        .unwrap();
+    assert_eq!(send().await, Err(Status::FORBIDDEN));
+    assert_eq!(s.storage.lock().unwrap().used, 3);
+}
+
+#[tokio::test]
+async fn approval_and_restricted_access_survive_remembering() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Share::new(dir.path().into(), "host".into(), String::new());
+    let session = {
+        let mut a = s.access.lock().unwrap();
+        a.approval = true;
+        let id = access::digest(&a.login("host").unwrap());
+        for method in [Method::GET, Method::POST] {
+            assert_eq!(
+                Session::authorize(&mut a, id.clone(), "/api", &method).err(),
+                Some(Status::FORBIDDEN)
+            );
+        }
+        a.update(dir.path(), &id, |d| {
+            d.pending = false;
+            d.permissions.download = false;
+            d.permissions.upload = false;
+            d.permissions.delete = false;
+        })
+        .unwrap();
+        a.remember(dir.path(), &id, "Office".into()).unwrap();
+        a.devices.clear();
+        a.load(dir.path()).unwrap();
+        for (path, method) in [
+            ("/api/item", Method::GET),
+            ("/api", Method::POST),
+            ("/api/item", Method::DELETE),
+            ("/api/trash", Method::GET),
+            ("/api/search", Method::POST),
+            ("/api/pair", Method::POST),
+        ] {
+            assert_eq!(
+                Session::authorize(&mut a, id.clone(), path, &method).err(),
+                Some(Status::FORBIDDEN)
+            );
+        }
+        Session::authorize(&mut a, id, "/api", &Method::GET).unwrap()
+    };
+    std::fs::write(
+        dir.path().join(format!("{}-t", Uuid::new_v4())),
+        "private text",
+    )
+    .unwrap();
+    let res = list(State(s), Extension(session), HeaderMap::new())
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()[0]["preview"],
+        "Text note"
+    );
 }

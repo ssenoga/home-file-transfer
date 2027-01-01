@@ -69,6 +69,7 @@ def check_inbox(page, url):
     page.reload()
     page.wait_for_selector("article img")
     assert page.locator("article").count() == 24
+    assert "Sample tablet" in page.locator("article .data small").first.inner_text()
     assert page.locator("article.fresh").count() == 24
     page.click("#next-page")
     assert page.locator("article").count() == 5
@@ -389,7 +390,8 @@ def run(server, home, loopback):
         def connect():
             page = browser.new_page(ignore_https_errors=True)
             page.goto(url, wait_until="networkidle")
-            page.fill("form input", code)
+            page.fill("[aria-label='Access code']", code)
+            page.fill("#device-name", "Sample tablet")
             page.click("form button")
             page.wait_for_selector("main")
             return page

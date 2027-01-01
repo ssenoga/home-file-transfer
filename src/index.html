@@ -46,10 +46,12 @@
 <h2>Join your shared inbox</h2>
 <p>Enter the access code shown on the computer running HomeDrop.</p>
 <input aria-label="Access code" placeholder="Access code" autocomplete="off" required maxlength="10" spellcheck="false">
+<input id="device-name" aria-label="Device name" placeholder="Device name (optional)" maxlength="40" autocomplete="off">
 <button class="primary">Connect</button>
 </form>
 <p role="status" id="msg"></p>
 <main hidden>
+<p id="access-info" role="status" hidden></p>
 <dialog id="trash" aria-labelledby="trash-title">
 <div class="viewer-bar"><h2 id="trash-title">Recently deleted</h2><button id="trash-close" aria-label="Close recently deleted" class="square" autofocus><svg class="icon"><use href="#i-close"/></svg></button></div>
 <p id="trash-summary" role="status"></p>
@@ -163,6 +165,7 @@
 const $=s=>document.querySelector(s)
 const form=$('form'),main=$('main'),msg=$('#msg'),state=$('#state'),drop=$('#drop'),files=$('#files'),note=$('textarea')
 const search=$('[type=search]'),progress=$('progress'),kind=$('#kind')
+let session,rights={}
 let version='',loading=false,known=null,alerts=false,generation=0
 const sent=new Set(),uploadIds=new Map()
 const expiry=$('#expiry')
@@ -172,6 +175,7 @@ function signedOut(discard=false){
  if(discard){draft='';uploadIds.clear()}
  else if(!main.hidden)draft=note.value
  if(!draft){expiry.value='';expiry.onchange()}
+ session=null
  generation++
  version=''
  known=pending=null
@@ -342,6 +346,7 @@ function bundleCard(group,open){
  status.setAttribute('role','status')
  const contents=element('div','')
  contents.className='bundle-files'
+ downloadAll.hidden=status.hidden=!rights.download
  card.append(summary,downloadAll,status,contents)
  function populate(){
   if(card.open&&!contents.childElementCount)contents.append(...group.map(row))
@@ -361,7 +366,7 @@ function searchNotes(){
   noteQuery=query
   noteHits.clear()
  }
- if(!query||!['all','text'].includes(selected)||!allItems.some(item=>item.kind==='text'&&item.size>320))return
+ if(!rights.download||!query||!['all','text'].includes(selected)||!allItems.some(item=>item.kind==='text'&&item.size>320))return
  searchStatus.textContent='Searching full notes…'
  searchRequest=new AbortController()
  const {signal}=searchRequest
@@ -452,10 +457,14 @@ async function request(url,method='GET',body,code='1',signal){
  try{res=await fetch(url,{method,body,headers,signal})}
  catch{throw Error('Connection lost. Reconnect and try again.')}
  if(res.status===401){
+  const lost=session
   signedOut(url==='/api/logout')
+  if(lost&&url!=='/api/logout')msg.textContent='Access expired or was declined or revoked by the host.'
   if(url==='/login')throw Error('Check the access code and try again.')
   throw Error('Connect to view the inbox.')
  }
+ if(res.status===403)throw Error('The host has restricted this action.')
+ if(res.status===413&&session?.remaining!=null)throw Error('Upload exceeds the remaining guest allowance or item limit.')
  if(res.status===409&&url.startsWith('/api/trash'))throw Error('This item already exists in the inbox.')
  if(res.status<200||res.status>=300)throw Error(({507:'Storage limit reached. Permanently delete items from Recently deleted or raise the limit on the host.',409:'The upload changed. Select Resume to check its position.',400:'Try a shorter file name without special characters.',413:'Limit exceeded. Send up to 8 GiB per file or 1 MiB of text.',404:'This item was removed.'})[res.status]||'Transfer failed. Check the host and available disk space.')
  return res
@@ -469,7 +478,7 @@ function sizeLabel(bytes){
 }
 const screenshot=$('#screenshot'),shot=screenshot.querySelector('img')
 document.addEventListener('paste',e=>{
- if(main.hidden||drop.disabled||document.querySelector('dialog[open]'))return
+ if(!rights.upload||main.hidden||drop.disabled||document.querySelector('dialog[open]'))return
  const file=[...e.clipboardData.files].find(f=>/^image\/(png|jpeg|webp|gif)$/.test(f.type))
  if(!file)return
  e.preventDefault()
@@ -675,7 +684,7 @@ const itemUrl=item=>'/api/item?id='+encodeURIComponent(item.id)
 const imageUrl=item=>'/api/image?id='+encodeURIComponent(item.id)
 const canView=item=>item.kind==='images'&&item.size<=32*1024**2
 const expires=item=>item.expires?'Expires '+dateFormat.format(item.expires):''
-const meta=item=>sizeLabel(item.size)+' · '+(expires(item)||dateFormat.format(item.time))
+const meta=item=>(item.sender?item.sender+' · ':'')+sizeLabel(item.size)+' · '+(expires(item)||dateFormat.format(item.time))
 let current,previewRequest
 $('#preview-close').onclick=()=>preview.close()
 preview.onclose=()=>{
@@ -857,7 +866,7 @@ function row(item){
  const details=element('small',meta(item))
  if(item.expires){details.className='expires';details.title=expires(item)}
  data.append(title,details)
- const previewable=isText||canView(item)||(/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024)
+ const previewable=rights.download&&(isText||canView(item)||(/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024))
  const cover=element(previewable?'button':'div','')
  cover.className='cover'
  if(previewable){
@@ -873,7 +882,7 @@ function row(item){
   quote.prepend(icon('note'))
   excerpt.className='excerpt'
   cover.append(quote,excerpt)
- }else if(canView(item)){
+ }else if(rights.download&&canView(item)){
   const img=new Image()
   img.loading='lazy'
   img.decoding='async'
@@ -919,7 +928,7 @@ function row(item){
     setTimeout(()=>{copy.replaceChildren(icon('copy'));label(copy,'Copy text')},1800)
    }catch(e){showError(e)}
   }
-  actions.append(copy)
+  if(rights.download)actions.append(copy)
  }else{
   const link=element('a','')
   link.className='action'
@@ -927,7 +936,7 @@ function row(item){
   label(link,'Download '+name)
   link.href=url
   link.download=name
-  actions.append(link)
+  if(rights.download)actions.append(link)
  }
  const pin=element('button','')
  pin.className='pin'
@@ -942,7 +951,7 @@ function row(item){
  remove.append(icon('trash'))
  remove.className='remove'
  remove.onclick=async()=>{
-  if(!confirm('Move this shared copy to Recently deleted? Anyone with inbox access can restore it or delete it forever.'))return
+  if(!confirm('Move this shared copy to Recently deleted? Anyone with delete permission can restore it or delete it forever.'))return
   const started=generation
   remove.disabled=true
   try{
@@ -955,7 +964,7 @@ function row(item){
    await refresh()
   }catch(e){showError(e)}finally{remove.disabled=false}
  }
- actions.append(remove)
+ if(rights.delete)actions.append(remove)
  return article
 }
 async function refresh(){
@@ -963,6 +972,38 @@ async function refresh(){
  const started=generation
  loading=true
  try{
+  const current=await (await request('/api/session')).json()
+  if(started!==generation)return
+  if(session&&(current.browser!==session.browser||Object.keys(current.permissions).some(key=>current.permissions[key]!==session.permissions[key]))){
+   signedOut(current.browser!==session.browser)
+   setTimeout(refresh,0)
+   return
+  }
+  session=current
+  rights=current.pending?{}:current.permissions
+  const guest=current.remaining!=null
+  $('#browser').textContent=current.name+' · '+current.browser
+  $('#remember').hidden=current.pending||guest||current.trusted
+  $('#alerts').hidden=!rights.browse||!('Notification' in window)
+  $('#pair').hidden=!rights.browse||!rights.download||!rights.delete||!rights.upload
+  $('#composer').hidden=!rights.upload&&!rights.browse
+  for(const node of $('#composer').children)node.hidden=!rights.upload
+  $('#usage').hidden=!rights.browse
+  $('#inbox').hidden=!rights.browse
+  $('#open-trash').hidden=!rights.delete
+  $('#select-files').hidden=!rights.download
+  const info=$('#access-info')
+  info.hidden=!!rights.browse
+  const message=current.pending?'Waiting for approval. Match ID '+current.browser+' in Manage devices on the host.':
+   guest?'Guest upload · '+sizeLabel(current.remaining)+' left · Expires '+new Date(current.expires*1000).toLocaleTimeString():
+   rights.upload?'Upload only · The host has limited inbox access.':'The host has paused your access.'
+  if(info.textContent!==message)info.textContent=message
+  form.hidden=true
+  if(main.hidden&&draft&&rights.upload){note.value=draft;draft=''}
+  $('nav').hidden=main.hidden=state.hidden=false
+  state.classList.remove('offline')
+  state.textContent=current.pending?'Waiting':'Connected'
+  if(!rights.browse)return
   const response=await request('/api')
   if(started!==generation)return
   const days=Number(response.headers.get('X-Keep-Days'))
@@ -970,9 +1011,6 @@ async function refresh(){
   $('#cleanup').textContent=days?'The host permanently deletes items older than '+days+(days===1?' day':' days')+', including pinned items.':''
   const [used,limit,pending]=response.headers.get('X-Storage').split(',').map(Number)
   $('#storage').textContent=sizeLabel(used)+(limit?' of '+sizeLabel(limit):'')+' used'+(pending?' · '+sizeLabel(pending)+' unfinished':'')
-  const [id,remembered]=response.headers.get('X-Browser').split('-')
-  $('#browser').textContent=(remembered==='true'?'Remembered browser ':'Browser ')+id
-  $('#remember').hidden=remembered==='true'
   if(response.status!==204){
    const items=await response.json()
    if(started!==generation||drop.disabled)return
@@ -983,11 +1021,6 @@ async function refresh(){
    arrivals(items)
    version=response.headers.get('X-Inbox-Version')
   }
-  form.hidden=true
-  if(main.hidden&&draft){note.value=draft;draft=''}
-  $('nav').hidden=main.hidden=state.hidden=false
-  state.classList.remove('offline')
-  state.textContent='Connected'
  }catch(e){
   state.classList.add('offline')
   state.textContent='Offline'
@@ -995,7 +1028,7 @@ async function refresh(){
  }finally{loading=false}
 }
 async function connect(code){
- try{await request('/login','POST',null,code);form.reset();msg.textContent='';await refresh()}
+ try{await request('/login','POST',$('#device-name').value.trim(),code);form.reset();msg.textContent='';await refresh()}
  catch(e){form.hidden=false;showError(e)}
 }
 form.onsubmit=e=>{
@@ -1026,8 +1059,8 @@ bundleDialog.onclose=()=>{
  $('#send-bundle').onclick=null
 }
 async function send(batch,bundle=null){
- if(drop.disabled||!batch.length)return
- if(batch.length>1&&!bundle){
+ if(!rights.upload||drop.disabled||!batch.length)return
+ if(rights.browse&&batch.length>1&&!bundle){
   $('#bundle-title').textContent='Share '+batch.length+' files?'
   $('#send-bundle').onclick=()=>{
    const info={bundle:crypto.randomUUID(),caption:caption.value.trim()}
@@ -1041,13 +1074,16 @@ async function send(batch,bundle=null){
  retryBatch=batch
  retryBundle=bundle
  $('#resume').hidden=true
- $('#pause').hidden=batch[0]===note
+ $('#pause').hidden=!rights.browse||batch[0]===note
  drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=expiry.disabled=note.disabled=true
  try{
   msg.className=''
   for(const [i,file] of batch.entries()){
    if(file!==note){
-    sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name,bundle))
+    if(!rights.browse){
+     msg.textContent='Sending '+file.name+'…'
+     await request('/api?name='+encodeURIComponent(file.name),'POST',file)
+    }else sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name,bundle))
    }else{
     msg.textContent='Sending text…'
     const url=expiry.value?'/api?hours='+expiry.value:'/api'
@@ -1057,7 +1093,7 @@ async function send(batch,bundle=null){
    }
    retryBatch=batch.slice(i+1)
   }
-  msg.textContent=''
+  msg.textContent=rights.browse?'':'Sent to the host.'
   retryBundle=null
  }catch(e){
   showError(e)

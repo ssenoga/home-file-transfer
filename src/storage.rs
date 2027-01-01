@@ -152,9 +152,12 @@ impl Storage {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Bundle {
-    pub bundle: String,
+    #[serde(default)]
+    pub sender: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
     pub caption: String,
 }
 
@@ -164,9 +167,6 @@ impl Bundle {
     }
 
     pub fn load(dir: &Path, id: &str) -> io::Result<Option<Self>> {
-        if crate::is_note(id) {
-            return Ok(None);
-        }
         match fs::read(dir.join(Self::name(id))) {
             Ok(data) => Ok(Some(serde_json::from_slice(&data)?)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -174,7 +174,11 @@ impl Bundle {
         }
     }
 
-    fn clear(dir: &Path, id: &str) {
+    pub fn save(&self, dir: &Path, id: &str) -> io::Result<()> {
+        access::replace(dir, &Self::name(id), &serde_json::to_vec(self)?)
+    }
+
+    pub fn clear(dir: &Path, id: &str) {
         if let Err(e) = fs::remove_file(dir.join(Self::name(id)))
             && e.kind() != io::ErrorKind::NotFound
         {
@@ -186,7 +190,7 @@ impl Bundle {
 // Write the caption before publishing the file, including on restore.
 pub fn publish(source: &Path, dir: &Path, id: &str, group: Option<&Bundle>) -> io::Result<()> {
     if let Some(group) = group {
-        access::replace(dir, &Bundle::name(id), &serde_json::to_vec(group)?)?;
+        group.save(dir, id)?;
     }
     if let Err(e) = fs::rename(source, dir.join(id)) {
         if group.is_some() {
@@ -269,7 +273,12 @@ pub async fn status(
     Ok(Json((offset, false)))
 }
 
-pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
+fn append(
+    s: &Share,
+    session: &crate::Session,
+    q: &Transfer,
+    data: &[u8],
+) -> Result<Status, Status> {
     let dest = q.destination()?;
     let path = s.dir.join(q.part_name());
     let len = data.len() as u64;
@@ -279,6 +288,11 @@ pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
         || (len == 0 && q.offset != q.total)
     {
         return Err(Status::BAD_REQUEST);
+    }
+    let mut access = s.access.lock().unwrap();
+    let device = session.uploader(&mut access)?;
+    if !device.permissions.browse {
+        return Err(Status::FORBIDDEN);
     }
     let mut storage = s.storage.lock().unwrap();
     if length(&s.dir.join(&dest))?.is_some() || length(&path)?.unwrap_or(0) != q.offset {
@@ -301,17 +315,19 @@ pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
     }
     file.sync_all().map_err(disk)?;
     drop(file);
-    let group = q.bundle.as_ref().map(|bundle| Bundle {
-        bundle: bundle.clone(),
+    let group = Bundle {
+        sender: session.sender(),
+        bundle: q.bundle.clone(),
         caption: q.caption.clone(),
-    });
-    publish(&path, &s.dir, &dest, group.as_ref()).map_err(disk)?;
+    };
+    publish(&path, &s.dir, &dest, Some(&group)).map_err(disk)?;
     storage.pending -= q.total;
     s.revision.fetch_add(1, Ordering::Release);
     Ok(Status::CREATED)
 }
 
 pub async fn chunk(
+    axum::Extension(session): axum::Extension<crate::Session>,
     State(s): State<Share>,
     Query(q): Query<Transfer>,
     body: axum::body::Body,
@@ -319,7 +335,7 @@ pub async fn chunk(
     let data = axum::body::to_bytes(body, CHUNK as usize)
         .await
         .map_err(|_| Status::PAYLOAD_TOO_LARGE)?;
-    tokio::task::spawn_blocking(move || append(&s, &q, &data))
+    tokio::task::spawn_blocking(move || append(&s, &session, &q, &data))
         .await
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
 }
@@ -336,24 +352,42 @@ fn resumes_after_restart_without_duplication_or_overwriting() {
         bundle: None,
         caption: String::new(),
     };
-    assert_eq!(append(&s, &q, b"123"), Ok(Status::NO_CONTENT));
-    assert_eq!(append(&s, &q, b"123"), Err(Status::CONFLICT));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"123"),
+        Ok(Status::NO_CONTENT)
+    );
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"123"),
+        Err(Status::CONFLICT)
+    );
     let mut usage = Storage::load(tmp.path()).unwrap();
     assert_eq!(usage.pending, 3);
     usage.limit = 5;
     *s.storage.lock().unwrap() = usage;
     q.offset = 3;
-    assert_eq!(append(&s, &q, b"456"), Err(Status::INSUFFICIENT_STORAGE));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"456"),
+        Err(Status::INSUFFICIENT_STORAGE)
+    );
     s.storage.lock().unwrap().limit = 6;
-    assert_eq!(append(&s, &q, b"456"), Ok(Status::CREATED));
-    assert_eq!(append(&s, &q, b"456"), Err(Status::CONFLICT));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"456"),
+        Ok(Status::CREATED)
+    );
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"456"),
+        Err(Status::CONFLICT)
+    );
     assert_eq!(
         fs::read(tmp.path().join(q.destination().unwrap())).unwrap(),
         b"123456"
     );
     assert_eq!(s.storage.lock().unwrap().pending, 0);
     q.id = "../code".into();
-    assert_eq!(append(&s, &q, b"456"), Err(Status::BAD_REQUEST));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"456"),
+        Err(Status::BAD_REQUEST)
+    );
 }
 
 #[test]
@@ -388,13 +422,22 @@ async fn partial_is_bound_to_the_original_name_and_length() {
         bundle: None,
         caption: String::new(),
     };
-    assert_eq!(append(&s, &q, b"abc"), Ok(Status::NO_CONTENT));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"abc"),
+        Ok(Status::NO_CONTENT)
+    );
     q.offset = 3;
     q.name = "other".into();
-    assert_eq!(append(&s, &q, b"xyz"), Err(Status::CONFLICT));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"xyz"),
+        Err(Status::CONFLICT)
+    );
     q.name = "first".into();
     q.total = 3;
-    assert_eq!(append(&s, &q, b""), Err(Status::CONFLICT));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b""),
+        Err(Status::CONFLICT)
+    );
     q.total = 6;
     fs::write(tmp.path().join(q.part_name()), b"oversize").unwrap();
     assert_eq!(
@@ -416,21 +459,31 @@ async fn bundle_follows_file_through_recovery_and_cleanup() {
         bundle: Some("../invalid".into()),
         caption: "Holiday 🏝".into(),
     };
-    assert_eq!(append(&s, &q, b"abc"), Err(Status::BAD_REQUEST));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"abc"),
+        Err(Status::BAD_REQUEST)
+    );
     q.bundle = Some(Uuid::new_v4().to_string());
-    assert_eq!(append(&s, &q, b"abc"), Ok(Status::CREATED));
+    assert_eq!(
+        append(&s, &crate::test_session(&s), &q, b"abc"),
+        Ok(Status::CREATED)
+    );
     let id = q.destination().unwrap();
     let check = || {
         let items = read_inbox(dir.path()).unwrap();
         assert_eq!(items.len(), 1);
         let group = items[0].group.as_ref().unwrap();
-        assert_eq!(Some(&group.bundle), q.bundle.as_ref());
+        assert_eq!(group.bundle, q.bundle);
         assert_eq!(group.caption, q.caption);
     };
     check();
-    let deleted = trash::remove(State(s.clone()), Query(Key { id: id.clone() }))
-        .await
-        .unwrap();
+    let deleted = trash::remove(
+        State(s.clone()),
+        crate::test_session(&s),
+        Query(Key { id: id.clone() }),
+    )
+    .await
+    .unwrap();
     *s.storage.lock().unwrap() = Storage::load(dir.path()).unwrap();
     let listing = serde_json::to_value(&deleted.0).unwrap();
     let query = serde_json::from_value(listing).unwrap();

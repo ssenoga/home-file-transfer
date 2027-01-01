@@ -61,6 +61,7 @@ impl Discovery {
     }
 }
 
+#[derive(Clone)]
 pub struct Details {
     pub url: String,
     pub share: super::Share,
@@ -78,12 +79,173 @@ struct Desktop {
     reveal: bool,
     pending: Option<String>,
     limit: u32,
+    guest_mib: u64,
+    guest_minutes: u64,
     clear_pending: bool,
     startup: Option<(auto_launch::AutoLaunch, bool)>,
     notice: String,
 }
 
+fn guest_qr(ui: &mut egui::Ui, url: &str) {
+    let Ok(code) = qrcode::QrCode::new(url) else {
+        ui.label("Could not create QR.");
+        return;
+    };
+    let width = code.width();
+    let scale = (ui.available_width().min(280.) / (width + 8) as f32)
+        .floor()
+        .max(1.);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::Vec2::splat(scale * (width + 8) as f32),
+        egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(rect, 0., egui::Color32::WHITE);
+    for y in 0..width {
+        for x in 0..width {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let pos = rect.min + egui::vec2((x + 4) as f32, (y + 4) as f32) * scale;
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_size(pos, egui::Vec2::splat(scale)),
+                    0.,
+                    egui::Color32::BLACK,
+                );
+            }
+        }
+    }
+}
+
 impl Desktop {
+    fn manage_devices(
+        &mut self,
+        ui: &mut egui::Ui,
+        d: &Details,
+        access: &mut crate::access::Access,
+        now: u64,
+    ) {
+        ui.label("Match the browser ID before approving. Requests expire in five minutes. Revoking a regular browser rotates the access code.");
+        ui.collapsing("Upload-only guest QR", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.guest_mib)
+                        .range(1..=8192)
+                        .suffix(" MiB total"),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut self.guest_minutes)
+                        .range(1..=1440)
+                        .suffix(" min"),
+                );
+                if ui.button("Create new QR").clicked() {
+                    access.guest = Some(crate::access::Guest {
+                        token: uuid::Uuid::new_v4(),
+                        expires: now + self.guest_minutes * 60,
+                        limit: self.guest_mib << 20,
+                    });
+                    access.record("Created guest QR".into());
+                }
+            });
+            if let Some(g) = access.guest.as_ref().filter(|g| g.expires > now) {
+                ui.label(format!(
+                    "One scan · {} MiB · {}s left including upload time",
+                    g.limit >> 20,
+                    g.expires - now
+                ));
+                guest_qr(ui, &format!("{}/#pair={}", d.url, g.token));
+                if ui.button("Cancel invitation").clicked() {
+                    access.guest = None;
+                    access.record("Cancelled guest QR".into());
+                }
+            }
+        });
+        if access.devices.is_empty() {
+            ui.weak("No active sessions.");
+        }
+        let mut change = None;
+        let mut revoke = None;
+        for (id, device) in &access.devices {
+            ui.separator();
+            let mut p = device.permissions;
+            let mut approve = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.monospace(&id[..8]);
+                ui.label(&device.name);
+                ui.weak(if device.online() { "Online" } else { "Offline" });
+                if device.pending {
+                    approve = ui.button("Approve").clicked();
+                    if ui.button("Deny").clicked() {
+                        revoke = Some((id.clone(), false));
+                    }
+                } else if self.pending.as_ref() == Some(id) {
+                    if ui.button("Confirm revoke").clicked() {
+                        revoke = Some((id.clone(), device.remaining.is_none()));
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.pending = None;
+                    }
+                } else if ui.button("Revoke").clicked() {
+                    self.pending = Some(id.clone());
+                }
+            });
+            if let Some(n) = device.remaining {
+                ui.weak(format!(
+                    "Upload only · {} KiB left · {}s remaining",
+                    n >> 10,
+                    device.expires - now
+                ));
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut p.browse, "Browse");
+                    ui.checkbox(&mut p.upload, "Upload");
+                    ui.add_enabled_ui(p.browse, |ui| {
+                        ui.checkbox(&mut p.download, "Download");
+                        ui.checkbox(&mut p.delete, "Delete");
+                    });
+                });
+                if !p.browse {
+                    p.download = false;
+                    p.delete = false;
+                }
+                if approve || p != device.permissions {
+                    change = Some((id.clone(), p, approve));
+                }
+            }
+        }
+        if let Some((id, p, approve)) = change {
+            match access.update(&d.share.dir, &id, |device| {
+                device.permissions = p;
+                if approve {
+                    device.pending = false;
+                    device.expires = now + 86400;
+                }
+            }) {
+                Ok(()) => access.record(format!(
+                    "{} · {}",
+                    &id[..8],
+                    if approve {
+                        "Approved"
+                    } else {
+                        "Permissions changed"
+                    }
+                )),
+                Err(e) => self.notice = format!("Could not save permissions. {e}"),
+            }
+        }
+        if let Some((id, rotate)) = revoke {
+            self.pending = None;
+            self.reveal = false;
+            self.notice = match access.remove(&d.share.dir, &id, rotate) {
+                Ok(()) if rotate => "Device revoked. Use Show to see the new access code.".into(),
+                Ok(()) => "Access ended.".into(),
+                Err(e) => format!("Could not save all changes. {e}"),
+            };
+        }
+        ui.collapsing("Access history · this run", |ui| {
+            for (time, event) in &access.history {
+                ui.label(format!("{}s ago · {event}", now.saturating_sub(*time)));
+            }
+        });
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = egui::vec2(10., 10.);
         ui.heading(egui::RichText::new("HomeDrop").size(30.).strong());
@@ -151,7 +313,8 @@ impl Desktop {
                     }
                 }
             });
-            let mut access = d.share.access.lock().unwrap();
+            let details = d.clone();
+            let mut access = details.share.access.lock().unwrap();
             ui.horizontal_wrapped(|ui| {
                 ui.hyperlink_to("Open inbox", &d.url);
                 ui.monospace(&d.url);
@@ -180,34 +343,17 @@ impl Desktop {
                 ui.label("Discovery unavailable. Share the link manually.");
             }
             ui.label("Keep this window open while sharing. Quit to stop hosting.");
-            let mut revoke = None;
-            ui.collapsing("Manage devices", |ui| {
-                ui.label("Match the browser ID with the inbox. Revoking changes the access code and cancels pending QR codes.");
-                if !access.devices.keys().any(|id| access.valid(id)) {
-                    ui.weak("No devices connected yet.");
-                }
-                for (id, device) in &access.devices {
-                    if !access.valid(id) { continue; }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.monospace(&id[..8]);
-                        ui.label(&device.name);
-                        if self.pending.as_ref() == Some(id) {
-                            if ui.button("Confirm revoke").clicked() { revoke = Some(id.clone()); }
-                            if ui.button("Cancel").clicked() { self.pending = None; }
-                        } else if ui.button("Revoke").clicked() {
-                            self.pending = Some(id.clone());
-                        }
-                    });
-                }
-            });
-            if let Some(id) = revoke {
-                self.pending = None;
-                self.reveal = false;
-                self.notice = match access.remove(&d.share.dir, &id, true) {
-                    Ok(()) => "Device revoked. Use Show to see the new access code.".into(),
-                    Err(e) => format!("Could not save all changes. {e}"),
-                };
+            let now = crate::access::now();
+            access.devices.retain(|_, d| d.expires > now);
+            let waiting = access.devices.values().filter(|d| d.pending).count();
+            if waiting > 0 {
+                ui.strong(format!(
+                    "{waiting} waiting for approval. Open Manage devices."
+                ));
             }
+            ui.collapsing("Manage devices", |ui| {
+                self.manage_devices(ui, &details, &mut access, now);
+            });
         } else if self.hosting {
             ui.spinner();
         } else {
@@ -305,6 +451,8 @@ pub fn run(start: bool) -> io::Result<()> {
         startup,
         pending: None,
         limit: 0,
+        guest_mib: 100,
+        guest_minutes: 15,
         clear_pending: false,
         notice: String::new(),
         discovery: Discovery::new().ok(),

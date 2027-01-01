@@ -44,6 +44,8 @@ form input,form button{width:100%;margin-bottom:10px}
 #msg:not(:empty){padding:14px 0}
 #msg.error{color:#ac3143}
 main{display:grid;grid-template-columns:clamp(280px,24vw,315px) minmax(0,1fr);gap:clamp(24px,3.2vw,54px);align-items:start;padding:36px 0 64px}
+main:has(#inbox[hidden]){grid-template-columns:1fr;max-width:520px;margin:auto;gap:16px}
+#access-info{padding:16px;border-radius:14px;background:#e9efff;color:var(--ink);line-height:1.5}
 #composer{background:white;border:1px solid var(--line);border-radius:20px;padding:21px;box-shadow:0 4px 10px #1c3e8004}
 #composer h2{font-size:20px;margin-bottom:16px}
 #file-box{border:1.5px dashed #9bafee;border-radius:14px;text-align:center;background:#f2f6ff;padding:12px}
