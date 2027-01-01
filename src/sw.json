@@ -273,5 +273,13 @@
   "Finish the previous share first, then open these files again.": "Kamilisha uhamisho uliotangulia kisha ufungue faili hizi tena.",
   "Recipient unavailable. Choose another device.": "Mpokeaji hapatikani. Chagua kifaa kingine.",
   " · Online": " · Mtandaoni",
-  " · Offline": " · Nje ya mtandao"
+  " · Offline": " · Nje ya mtandao",
+  "Automatic folders": "Folda za kiotomatiki",
+  "Enter one absolute folder path per line. Scans include subfolders every minute.": "Andika njia kamili ya kila folda kwenye mstari wake. Folda na folda zake ndogo hukaguliwa kila dakika.",
+  "Share all files with everyone": "Shiriki faili zote na kila mtu",
+  "Back up photos privately on this computer": "Hifadhi nakala za picha kwa faragha kwenye kompyuta hii",
+  "Clear a list and save to stop future imports. Existing copies stay.": "Futa orodha na uhifadhi ili kusimamisha uhamisho mpya. Nakala zilizopo zitabaki.",
+  "Save folders": "Hifadhi folda",
+  "Folders saved. Changes apply on the next scan.": "Folda zimehifadhiwa. Mabadiliko yataanza kwenye ukaguzi ujao.",
+  "Private photos": "Picha binafsi"
 }

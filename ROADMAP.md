@@ -64,8 +64,8 @@ Make HomeDrop accessible from the desktop tray or menu bar, file managers and mo
 
 Support always-on hosting, automated transfers, photo backup and optional encryption at rest.
 
-- [ ] Document headless and Docker deployments for Linux servers, Raspberry Pi and NAS devices.
-- [ ] Let users choose folders to share automatically. Add incremental photo backup with duplicate detection and date-based organization.
+- [x] Document [headless and Docker deployments](SERVER.md) for Linux servers, Raspberry Pi and NAS devices.
+- [x] Let users choose folders to share automatically. Add incremental photo backup with duplicate detection and date-based organization.
 - [ ] Define key recovery before offering encrypted storage. Support host migration with verified export and restore previews that exclude access credentials.
 
 ## Open ideas

@@ -1,4 +1,4 @@
-use crate::updates::Updates;
+use crate::{folders::Folders, updates::Updates};
 use std::path::PathBuf;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
@@ -14,21 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PORT: u16 = 48787;
-const QUESTION: &[u8] = b"HomeDrop/1 find";
-const ANSWER: &[u8] = b"HomeDrop/1 here";
-
-pub async fn advertise() -> io::Result<tokio::task::JoinHandle<()>> {
-    let socket = tokio::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).await?;
-    Ok(tokio::spawn(async move {
-        let mut buf = [0; 64];
-        while let Ok((n, SocketAddr::V4(peer))) = socket.recv_from(&mut buf).await {
-            if peer.ip().is_private() && &buf[..n] == QUESTION {
-                let _ = socket.send_to(ANSWER, peer).await;
-            }
-        }
-    }))
-}
+use crate::hosting::{ANSWER, PORT, QUESTION};
 
 struct Discovery {
     socket: UdpSocket,
@@ -134,6 +120,7 @@ struct Desktop {
     error: Option<String>,
     reveal: bool,
     pending: Option<String>,
+    sources: io::Result<[String; 2]>,
     limit: u32,
     guest_mib: u64,
     guest_minutes: u64,
@@ -351,6 +338,46 @@ impl Desktop {
             ui.label(&self.notice);
         }
         if let Some(d) = &self.details {
+            let help = t(
+                "Enter one absolute folder path per line. Scans include subfolders every minute.",
+            );
+            let stop = t("Clear a list and save to stop future imports. Existing copies stay.");
+            ui.collapsing(t("Automatic folders"), |ui| {
+                let [share, photos] = match &mut self.sources {
+                    Ok(fields) => fields,
+                    Err(e) => {
+                        ui.label(e.to_string());
+                        return;
+                    }
+                };
+                ui.label(help);
+                ui.strong(t("Share all files with everyone"));
+                ui.text_edit_multiline(share);
+                ui.strong(t("Back up photos privately on this computer"));
+                ui.text_edit_multiline(photos);
+                ui.weak(stop);
+                if ui.button(t("Save folders")).clicked() {
+                    let paths = |text: &str| {
+                        text.lines()
+                            .filter(|p| !p.is_empty())
+                            .map(PathBuf::from)
+                            .collect()
+                    };
+                    let config = Folders {
+                        share: paths(share),
+                        photos: paths(photos),
+                    };
+                    self.notice = match config.save(&d.share.dir) {
+                        Ok(()) => t("Folders saved. Changes apply on the next scan.").to_owned(),
+                        Err(e) => e.to_string(),
+                    };
+                }
+                let store = d.share.storage.lock().unwrap();
+                ui.label(format!("{} · {}", t("Private photos"), store.photos.len()));
+                if let Some(e) = &store.folder_error {
+                    ui.colored_label(ui.visuals().error_fg_color, e.to_string());
+                }
+            });
             ui.collapsing(t("Storage"), |ui| {
                 let mut store = d.share.storage.lock().unwrap();
                 ui.label(format!(
@@ -472,7 +499,7 @@ impl Desktop {
         self.error = None;
         let tx = self.sender.clone();
         tokio::spawn(async move {
-            if let Err(e) = super::host(Some(tx.clone())).await {
+            if let Err(e) = super::host(super::HostMode::Desktop(tx.clone())).await {
                 let _ = tx.send(Err(e.to_string()));
             }
         });
@@ -492,6 +519,14 @@ impl eframe::App for Desktop {
                 Ok(details) => {
                     self.limit =
                         (details.share.storage.lock().unwrap().limit / crate::storage::GIB) as u32;
+                    self.sources = Folders::load(&details.share.dir).map(|folders| {
+                        [folders.share, folders.photos].map(|list| {
+                            list.iter()
+                                .map(|p| p.to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        })
+                    });
                     self.details = Some(details);
                 }
                 Err(message) => {
@@ -539,6 +574,7 @@ pub fn run(start: bool) -> io::Result<()> {
         language,
         startup,
         pending: None,
+        sources: Ok(Default::default()),
         limit: 0,
         guest_mib: 100,
         guest_minutes: 15,
@@ -591,7 +627,7 @@ fn only_private_homedrop_endpoints() {
 #[ignore = "requires a private network with UDP broadcast"]
 async fn discovers_local_host() {
     let ip = super::local_ip().unwrap();
-    let host = advertise().await.unwrap();
+    let host = crate::hosting::advertise().await.unwrap();
     let mut client = Discovery::new().unwrap();
     for _ in 0..30 {
         client.poll().unwrap();

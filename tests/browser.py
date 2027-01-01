@@ -530,11 +530,12 @@ def run(server, home, loopback):
         raise RuntimeError("Host startup output was unexpected")
     fingerprint = next(lines).strip().replace(":", "").lower()
     url = next(lines).split()[1]
-    code = next(lines).split()[-1]
+    assert next(lines).strip() == "Access code stored in ~/.home-file-transfer/code"
+    code = (home / ".home-file-transfer" / "code").read_text()
     address = urlsplit(url)
     ip = ipaddress.ip_address(address.hostname)
     assert address.scheme == "https" and ip.is_private and ip.is_loopback == loopback
-    assert (home / ".home-file-transfer" / "code").read_text() == code
+    assert len(code) == 10
     pem = ssl.get_server_certificate((address.hostname, address.port), timeout=5)
     assert hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest() == fingerprint
 

@@ -20,6 +20,8 @@ pub const GIB: u64 = 1 << 30;
 pub struct Storage {
     pub used: u64,
     pub pending: u64,
+    pub photos: std::collections::HashSet<String>,
+    pub folder_error: Option<io::Error>,
     timed: std::collections::BTreeSet<(u64, String)>,
     pub limit: u64,
     pub keep_days: Option<u32>,
@@ -78,6 +80,7 @@ impl Storage {
 
     pub fn load(dir: &Path) -> io::Result<Self> {
         let mut storage = Self::default();
+        crate::folders::load_photos(dir, &mut storage)?;
         let path = dir.join("limit-gib");
         if path.try_exists()? {
             storage.limit = fs::read_to_string(path)?
@@ -110,6 +113,7 @@ impl Storage {
         }
         Ok(storage)
     }
+    #[cfg(any(feature = "desktop", test))]
     pub fn set_limit(&mut self, dir: &Path, gib: u32) -> io::Result<()> {
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         write!(tmp, "{gib}")?;

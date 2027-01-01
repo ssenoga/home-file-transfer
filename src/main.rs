@@ -1,11 +1,17 @@
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#![cfg_attr(
+    all(feature = "desktop", target_os = "windows"),
+    windows_subsystem = "windows"
+)]
 mod access;
 mod delivery;
+#[cfg(feature = "desktop")]
 mod desktop;
+mod folders;
 mod hosting;
 mod images;
 mod storage;
 mod trash;
+#[cfg(feature = "desktop")]
 mod updates;
 use axum::{
     Extension, Router,
@@ -18,8 +24,8 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    io,
-    net::{IpAddr, UdpSocket},
+    io::{self, IsTerminal},
+    net::{IpAddr, Ipv4Addr, UdpSocket},
     path::PathBuf,
     sync::{
         Arc,
@@ -673,16 +679,36 @@ async fn download(
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
-    let bundled =
-        cfg!(target_os = "macos") && std::env::current_exe()?.ends_with("Contents/MacOS/HomeDrop");
-    if bundled || cfg!(windows) || args.iter().any(|a| a == "--desktop") {
-        desktop::run(args.iter().any(|a| a == "--host"))
-    } else {
-        host(None).await
+    let desktop = args.iter().any(|a| a == "--desktop");
+    #[cfg(feature = "desktop")]
+    {
+        let bundled = cfg!(target_os = "macos")
+            && std::env::current_exe()?.ends_with("Contents/MacOS/HomeDrop");
+        if bundled || cfg!(windows) || desktop {
+            return desktop::run(args.iter().any(|a| a == "--host"));
+        }
     }
+    #[cfg(not(feature = "desktop"))]
+    if desktop {
+        return Err(io::Error::other(
+            "This build only supports terminal hosting",
+        ));
+    }
+    host(HostMode::Terminal).await
 }
 
-fn local_ip() -> io::Result<std::net::Ipv4Addr> {
+fn private_ip(value: &str) -> io::Result<Ipv4Addr> {
+    value
+        .parse::<Ipv4Addr>()
+        .ok()
+        .filter(Ipv4Addr::is_private)
+        .ok_or_else(|| io::Error::other("HOMEDROP_IP must be a private IPv4 address"))
+}
+
+fn local_ip() -> io::Result<Ipv4Addr> {
+    if let Some(value) = std::env::var_os("HOMEDROP_IP") {
+        return private_ip(&value.to_string_lossy());
+    }
     let socket = UdpSocket::bind("0.0.0.0:0")?;
     socket.connect("192.0.2.1:80")?;
     let IpAddr::V4(ip) = socket.local_addr()?.ip() else {
@@ -694,9 +720,13 @@ fn local_ip() -> io::Result<std::net::Ipv4Addr> {
     Ok(ip)
 }
 
-async fn host(
-    events: Option<std::sync::mpsc::Sender<Result<desktop::Details, String>>>,
-) -> io::Result<()> {
+enum HostMode {
+    Terminal,
+    #[cfg(feature = "desktop")]
+    Desktop(std::sync::mpsc::Sender<Result<desktop::Details, String>>),
+}
+
+async fn host(mode: HostMode) -> io::Result<()> {
     let ip = local_ip()?;
     let listener = tokio::net::TcpListener::bind((ip, 8787)).await?;
     let host = listener.local_addr()?.to_string();
@@ -724,22 +754,31 @@ async fn host(
     }
     let (tls, fingerprint) = hosting::tls(&dir, &ip.to_string()).await?;
     let share = Share::new(dir, code.clone(), host.clone());
-    share.access.lock().unwrap().approval = events.is_some();
+    share.access.lock().unwrap().approval = !matches!(mode, HostMode::Terminal);
     share.access.lock().unwrap().load(&share.dir)?;
     *share.storage.lock().unwrap() = storage::Storage::load(&share.dir)?;
     hosting::schedule(&share)?;
-    let advertisement = desktop::advertise().await;
-    if let Some(sender) = events {
-        let _ = sender.send(Ok(desktop::Details {
-            url: format!("https://{host}"),
-            share: share.clone(),
-            fingerprint,
-            advertised: advertisement.is_ok(),
-        }));
-    } else {
-        println!(
-            "Verify this SHA-256 certificate fingerprint before connecting\n{fingerprint}\nOpen https://{host} on both computers\nAccess code  {code}\nKeep this window open. Press Ctrl+C to stop."
-        );
+    let advertisement = hosting::advertise().await;
+    match mode {
+        #[cfg(feature = "desktop")]
+        HostMode::Desktop(sender) => {
+            let _ = sender.send(Ok(desktop::Details {
+                url: format!("https://{host}"),
+                share: share.clone(),
+                fingerprint,
+                advertised: advertisement.is_ok(),
+            }));
+        }
+        HostMode::Terminal => {
+            println!(
+                "Verify this SHA-256 certificate fingerprint before connecting\n{fingerprint}\nOpen https://{host} on both computers"
+            );
+            if io::stdout().is_terminal() {
+                println!("Access code  {code}\nKeep this window open. Press Ctrl+C to stop.");
+            } else {
+                println!("Access code stored in ~/.home-file-transfer/code");
+            }
+        }
     }
     let app = Router::new()
         .route("/", get(async || Html(include_str!("index.html"))))
@@ -839,6 +878,24 @@ async fn host(
         task.abort();
     }
     result
+}
+
+#[test]
+fn host_override_requires_private_ipv4() {
+    for value in [
+        "0.0.0.0",
+        "127.0.0.1",
+        "::",
+        "localhost",
+        "",
+        "192.0.2.5",
+        "172.32.0.1",
+    ] {
+        assert!(private_ip(value).is_err());
+    }
+    for value in ["192.168.0.42", "10.1.2.3", "172.16.0.2"] {
+        assert_eq!(private_ip(value).unwrap().to_string(), value);
+    }
 }
 
 #[test]

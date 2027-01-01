@@ -56,6 +56,8 @@ cargo run --locked -- --desktop
 
 For terminal hosting on Linux and macOS, use `cargo run --locked` or the installed `homedrop` command. On macOS you can also double-click `HomeDrop.command` in the project folder. Pass `--desktop --host` to start the desktop app with hosting enabled immediately.
 
+For always-on hosting, see [Linux, Raspberry Pi and NAS setup](SERVER.md). The server-only build omits the desktop interface. When output goes to a pipe or service log, HomeDrop keeps the access code in the private data directory and prints only its location.
+
 ## 2. Join the inbox
 
 1. Look in the host window or terminal for a web address and a 10-character access code. Keep the host running.
@@ -113,6 +115,17 @@ Choose **English** or **Kiswahili** in the desktop window. HomeDrop saves that c
 Automatic checks are off by default. Install a recent [GitHub CLI](https://cli.github.com/) with attestation support and sign in with `gh auth login` to use this feature. Under **Software updates**, choose **Check for updates** once or enable checks on startup and every 24 hours while the desktop app is running. This contacts GitHub over the internet. Sharing on the local network does not require GitHub access.
 
 HomeDrop downloads a newer stable installer for your platform and verifies its [GitHub build attestation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) against this repository, the installer workflow and the release tag. A missing or invalid attestation blocks the update. Verified installers are saved under `~/.home-file-transfer/updates` and open in the system installer. Wait for transfers to finish before approving installation. Operating system signing and approval requirements still apply.
+
+### Automatic folders and photo backups
+
+Start an inbox and open **Automatic folders** in the desktop host window. Enter one absolute path per line and select **Save folders**. Each list starts empty.
+
+- **Share all files with everyone** copies new and changed files into the shared inbox with the sender **Host**. Everyone with inbox access can see these copies. Choose a dedicated folder containing only files you intend to share.
+- **Back up photos privately on this computer** copies photos into the host’s private `photos` directory, grouped by the source file’s UTC modification date. These copies stay outside the web inbox. They count toward the storage limit. Inbox cleanup does not remove them.
+
+HomeDrop scans subfolders at startup and about once a minute. It uses SHA-256 to skip duplicate content within each list, including renamed copies. It never writes to the source folders. Removing a source file leaves the imported copy intact. Deleting an automatically shared copy from the inbox prevents the same content from returning on the next scan.
+
+Clear a list and save to stop future imports. See [server folder settings](SERVER.md#automatic-folders) for supported formats, recovery and setup on a headless host.
 
 ## Optional startup and alerts
 

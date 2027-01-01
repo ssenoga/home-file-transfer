@@ -1,0 +1,16 @@
+services:
+  homedrop:
+    build: .
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOMEDROP_IP: ${HOMEDROP_IP:?Set HOMEDROP_IP to the server's private IPv4 address}
+    volumes:
+      - type: bind
+        source: ${HOMEDROP_DATA:?Set HOMEDROP_DATA to the private data directory}
+        target: /data/.home-file-transfer
+        bind:
+          create_host_path: false

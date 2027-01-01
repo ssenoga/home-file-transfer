@@ -16,6 +16,11 @@ jobs:
       - run: cargo test --locked
       - if: runner.os == 'Linux'
         run: cargo test --locked discovers_local_host -- --ignored
+      - name: Check the server-only build
+        if: runner.os == 'Linux'
+        run: |
+          cargo clippy --locked --no-default-features --all-targets -- -D warnings
+          cargo test --locked --no-default-features
       - name: Test folder upload recovery and inbox previews in Chromium
         if: runner.os == 'Linux'
         timeout-minutes: 8

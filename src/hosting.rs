@@ -3,11 +3,28 @@ use axum_server::tls_rustls::RustlsConfig;
 use rustls_pki_types::{CertificateDer, pem::PemObject};
 use std::{
     io::{self, Write},
+    net::{Ipv4Addr, SocketAddr},
     path::Path,
     sync::atomic::Ordering,
     time::Duration,
 };
 use tokio::fs;
+
+pub const PORT: u16 = 48787;
+pub const QUESTION: &[u8] = b"HomeDrop/1 find";
+pub const ANSWER: &[u8] = b"HomeDrop/1 here";
+
+pub async fn advertise() -> io::Result<tokio::task::JoinHandle<()>> {
+    let socket = tokio::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PORT)).await?;
+    Ok(tokio::spawn(async move {
+        let mut buf = [0; 64];
+        while let Ok((n, SocketAddr::V4(peer))) = socket.recv_from(&mut buf).await {
+            if peer.ip().is_private() && &buf[..n] == QUESTION {
+                let _ = socket.send_to(ANSWER, peer).await;
+            }
+        }
+    }))
+}
 
 pub async fn tls(dir: &Path, ip: &str) -> io::Result<(RustlsConfig, String)> {
     let path = dir.join(format!("tls-{ip}.pem"));
@@ -97,6 +114,7 @@ pub fn schedule(s: &Share) -> io::Result<()> {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
+    crate::folders::schedule(s.clone());
     let Some(days) = keep_days else { return Ok(()) };
     println!("Cleanup enabled. Shared items older than {days} days will be deleted.");
     let s = s.clone();
