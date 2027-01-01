@@ -15,12 +15,12 @@ cat > "$app/Contents/Info.plist" <<'END'
 <key>CFBundleIdentifier</key><string>com.github.ssenoga.homedrop</string>
 <key>CFBundleName</key><string>HomeDrop</string>
 <key>CFBundleExecutable</key><string>HomeDrop</string>
-<key>CFBundleVersion</key><string>0.6.0</string>
-<key>CFBundleShortVersionString</key><string>0.6.0</string>
+<key>CFBundleVersion</key><string>2.0.0</string>
+<key>CFBundleShortVersionString</key><string>2.0.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>Find and share HomeDrop inboxes on your private network.</string>
 </dict></plist>
 END
 codesign --force --sign - "$app"
-pkgbuild --root "$root" --identifier com.github.ssenoga.homedrop --version 0.6.0 --install-location / dist/HomeDrop-macOS-universal.pkg
+pkgbuild --root "$root" --identifier com.github.ssenoga.homedrop --version 2.0.0 --install-location / dist/HomeDrop-macOS-universal.pkg

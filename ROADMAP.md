@@ -1,6 +1,6 @@
 # HomeDrop release milestones
 
-[HomeDrop](README.md) is at v0.6.0. The v0.7.0 through v1.2.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
+[HomeDrop](README.md) v2.0.0 includes the milestones below. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones).
 
 ## v0.7.0 — Everyday sharing
 

@@ -17,7 +17,7 @@ Categories=Network;FileTransfer;
 END
 cat > "$root/DEBIAN/control" <<END
 Package: homedrop
-Version: 0.6.0
+Version: 2.0.0
 Architecture: amd64
 Maintainer: HomeDrop <41122179+ssenoga@users.noreply.github.com>
 Depends: libc6 (>= 2.35), libgcc-s1, libxkbcommon0, libgl1, libx11-6, libxcb1, xdg-utils

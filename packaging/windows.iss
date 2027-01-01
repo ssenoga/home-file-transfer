@@ -1,6 +1,6 @@
 [Setup]
 AppName=HomeDrop
-AppVersion=0.6.0
+AppVersion=2.0.0
 DefaultDirName={localappdata}\Programs\HomeDrop
 PrivilegesRequired=lowest
 OutputDir=..\dist
