@@ -203,6 +203,42 @@ def check_background_arrival(page, sender, url):
     assert int(page.evaluate("localStorage.inboxSeen")) > int(seen)
 
 
+def check_trash(page, png):
+    # The phone removed this file. Restore it from the other browser.
+    row = page.locator("#trash-items li:has-text('Camera.png')")
+    page.click("#open-trash")
+    row.locator(".restore").click()
+    row.wait_for(state="detached")
+    page.click("#trash-close")
+    page.reload()
+    with page.expect_download() as recovered:
+        page.click('[aria-label="Download Camera.png"]')
+    assert recovered.value.path().read_bytes() == png
+
+    remove = page.locator('[aria-label="Remove Camera.png"]')
+
+    def remove_photo():
+        page.once("dialog", lambda dialog: dialog.accept())
+        remove.click()
+        remove.wait_for(state="detached")
+
+    remove_photo()
+    page.click("#undo")
+    remove_photo()
+    page.click("#open-trash")
+    purge = row.locator(".purge")
+    with page.expect_event("dialog") as confirmation:
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        purge.click()
+    assert confirmation.value.type == "confirm"
+    assert row.is_visible()
+    page.once("dialog", lambda dialog: dialog.accept())
+    purge.click()
+    row.wait_for(state="detached")
+    page.click("#trash-close")
+    assert not remove.count()
+
+
 def run(server, home, loopback):
     lines = server.stdout
     if not next(lines).startswith("Verify "):
@@ -234,6 +270,7 @@ def run(server, home, loopback):
         phone = connect()
         check_camera(phone, page, png)
         check_background_arrival(page, phone, url)
+        check_trash(page, png)
         browser.close()
 
 

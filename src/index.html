@@ -49,6 +49,13 @@
 </form>
 <p role="status" id="msg"></p>
 <main hidden>
+<dialog id="trash" aria-labelledby="trash-title">
+<div class="viewer-bar"><h2 id="trash-title">Recently deleted</h2><button id="trash-close" aria-label="Close recently deleted" class="square" autofocus><svg class="icon"><use href="#i-close"/></svg></button></div>
+<p id="trash-summary" role="status"></p>
+<p id="trash-error" role="alert"></p>
+<ul id="trash-items"></ul>
+</dialog>
+<div id="removed" hidden><span role="status"></span><button id="undo">Undo</button><button class="square" id="dismiss" aria-label="Dismiss"><svg class="icon"><use href="#i-close"/></svg></button></div>
 <dialog id="pair-dialog" aria-labelledby="pair-title">
 <h2 id="pair-title">Scan to join</h2>
 <p>Keep this code private. It works once for two minutes. Verify the certificate against the host window.</p>
@@ -104,7 +111,8 @@
 <button id="paste" title="Paste clipboard" aria-label="Paste clipboard"><svg class="icon"><use href="#i-paste"/></svg>Paste</button></div>
 <textarea aria-label="Shared text" placeholder="Type or paste text, a link, or a snippet…" maxlength="1048576"></textarea>
 <div class="send-row"><small id="shortcut">Ctrl + Enter</small><button id="send" class="primary"><svg class="icon"><use href="#i-send"/></svg>Send text</button></div></div>
-<div id="usage"><svg class="icon"><use href="#i-drive"/></svg><small id="storage"></small></div>
+<div id="usage"><svg class="icon"><use href="#i-drive"/></svg><small id="storage"></small>
+<button id="open-trash" aria-haspopup="dialog">Recently deleted</button></div>
 </aside>
 <section id="inbox" aria-label="Shared inbox">
 <div class="heading"><h2>Shared inbox <span id="count" aria-live="polite"></span></h2>
@@ -165,6 +173,9 @@ function signedOut(discard=false){
  $('#browser').textContent=''
  if(dialog.open)dialog.close()
  if(preview.open)preview.close()
+ if(trash.open)trash.close()
+ clearTrash()
+ dismissUndo()
  allItems=matched=[];selected='all';page=0;options.open=false;sort.value='new'
  note.value=search.value=''
  setAlerts(false)
@@ -322,7 +333,8 @@ async function request(url,method='GET',body,code='1',signal){
   if(url==='/login')throw Error('Check the access code and try again.')
   throw Error('Connect to view the inbox.')
  }
- if(res.status<200||res.status>=300)throw Error(({507:'Storage limit reached. Remove shared items or raise the limit on the host.',409:'The upload changed. Select Resume to check its position.',400:'Try a shorter file name without special characters.',413:'Limit exceeded. Send up to 8 GiB per file or 1 MiB of text.',404:'This item was removed.'})[res.status]||'Transfer failed. Check the host and available disk space.')
+ if(res.status===409&&url.startsWith('/api/trash'))throw Error('This item already exists in the inbox.')
+ if(res.status<200||res.status>=300)throw Error(({507:'Storage limit reached. Permanently delete items from Recently deleted or raise the limit on the host.',409:'The upload changed. Select Resume to check its position.',400:'Try a shorter file name without special characters.',413:'Limit exceeded. Send up to 8 GiB per file or 1 MiB of text.',404:'This item was removed.'})[res.status]||'Transfer failed. Check the host and available disk space.')
  return res
 }
 const CHUNK=4*1024*1024
@@ -609,6 +621,75 @@ function label(el,text){
  el.title=text
  el.setAttribute('aria-label',text)
 }
+const trash=$('#trash'),trashItems=$('#trash-items'),trashSummary=$('#trash-summary'),trashError=$('#trash-error')
+const removed=$('#removed'),undo=$('#undo')
+let trashLoad=0
+function dismissUndo(){
+ removed.hidden=true
+ undo.onclick=null
+}
+$('#dismiss').onclick=dismissUndo
+function clearTrash(){
+ trashLoad++
+ trashItems.replaceChildren()
+ trashSummary.textContent=trashError.textContent=''
+}
+$('#trash-close').onclick=()=>trash.close()
+trash.onclose=()=>{if(!trash.open)clearTrash()}
+$('#open-trash').onclick=()=>{
+ dismissUndo()
+ trash.showModal()
+ loadTrash()
+}
+async function loadTrash(){
+ clearTrash()
+ const load=trashLoad
+ trashSummary.textContent='Loading…'
+ try{
+  const {days,items}=await (await request('/api/trash')).json()
+  if(load!==trashLoad)return
+  const total=items.reduce((sum,item)=>sum+item.size,0)
+  trashSummary.textContent=(items.length?'':'No deleted items · ')+sizeLabel(total)+' used · Kept for '+days+(days===1?' day':' days')+' after removal.'
+  for(const item of items){
+   const li=element('li',''),name=item.preview?.trim()||item.id.slice(39)||'Text note'
+   const restore=element('button','Restore'),purge=element('button','Delete forever')
+   restore.className='restore'
+   purge.className='purge'
+   label(restore,'Restore '+name)
+   label(purge,'Delete forever '+name)
+   restore.onclick=()=>changeTrash(item,'POST',restore)
+   purge.onclick=()=>{
+    if(confirm('Permanently delete “'+name+'” for everyone? This cannot be undone.'))changeTrash(item,'DELETE',purge)
+   }
+   li.append(element('strong',name),element('small','Removed '+dateFormat.format(item.time)+' · '+sizeLabel(item.size)),restore,purge)
+   trashItems.append(li)
+  }
+ }catch(e){
+  if(load!==trashLoad)return
+  trashSummary.textContent=''
+  trashError.textContent=e.message
+ }
+}
+async function changeTrash(item,method,button){
+ const started=generation
+ const action=button.onclick
+ button.disabled=true
+ try{
+  await request('/api/trash?key='+encodeURIComponent(item.key),method)
+  if(started!==generation)return
+  if(method==='POST')sent.add(item.id.slice(0,36))
+  if(button===undo&&action===undo.onclick)dismissUndo()
+  if(trash.open){
+   $('#trash-close').focus()
+   loadTrash()
+  }
+  await refresh()
+ }catch(e){
+  if(button===undo&&action===undo.onclick)$('#removed span').textContent=e.message
+  else if(trash.open)trashError.textContent=e.message
+  else showError(e)
+ }finally{button.disabled=false}
+}
 function row(item){
  const url=itemUrl(item),isText=item.kind==='text',name=item.name
  const article=element('article',''),data=element('div',''),info=element('div',''),actions=element('div','')
@@ -711,8 +792,18 @@ function row(item){
  remove.append(icon('trash'))
  remove.className='remove'
  remove.onclick=async()=>{
-  if(!confirm('Remove this shared copy for everyone?'))return
-  try{await request(url,'DELETE');await refresh()}catch(e){showError(e)}
+  if(!confirm('Move this shared copy to Recently deleted? Anyone with inbox access can restore it or delete it forever.'))return
+  const started=generation
+  remove.disabled=true
+  try{
+   const deleted=await (await request(url,'DELETE')).json()
+   if(started!==generation)return
+   removed.hidden=false
+   $('#removed span').textContent='Moved to Recently deleted'
+   undo.onclick=()=>changeTrash(deleted,'POST',undo)
+   undo.focus({preventScroll:true})
+   await refresh()
+  }catch(e){showError(e)}finally{remove.disabled=false}
  }
  actions.append(remove)
  return article

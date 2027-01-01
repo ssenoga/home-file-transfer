@@ -21,6 +21,7 @@ pub struct Storage {
     pub used: u64,
     pub pending: u64,
     pub limit: u64,
+    pub trash: crate::trash::Trash,
 }
 
 fn partial(name: &str) -> bool {
@@ -51,6 +52,10 @@ impl Storage {
         for item in fs::read_dir(dir)? {
             let item = item?;
             let name = item.file_name().to_string_lossy().into_owned();
+            if name.starts_with("trash-") && item.file_type()?.is_dir() {
+                storage.used += storage.trash.load_entry(dir, name)?;
+                continue;
+            }
             if !(valid(&name) || partial(&name)) || !item.file_type()?.is_file() {
                 continue;
             }

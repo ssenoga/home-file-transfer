@@ -4,6 +4,7 @@ mod desktop;
 mod hosting;
 mod images;
 mod storage;
+mod trash;
 use axum::{
     Router,
     body::Body,
@@ -179,7 +180,7 @@ async fn login(
     Ok(cookie(&access.issue(), ""))
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Item {
     id: String,
     size: u64,
@@ -221,10 +222,12 @@ async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, St
     let mut listing = s.listing.lock().await;
     let current = s.revision.load(Ordering::Acquire);
     if listing.as_ref().is_none_or(|(rev, _)| *rev != current) {
-        let bytes = tokio::task::spawn_blocking(move || read_inbox(&s.dir))
-            .await
-            .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
-            .map_err(disk)?;
+        let bytes = tokio::task::spawn_blocking(move || -> io::Result<_> {
+            Ok(serde_json::to_vec(&read_inbox(&s.dir)?)?)
+        })
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+        .map_err(disk)?;
         *listing = Some((current, bytes.into()));
     }
     let (rev, data) = listing.as_ref().unwrap();
@@ -241,8 +244,19 @@ async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, St
         .into_response())
 }
 
-fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<u8>> {
-    use std::{fs, io::Read};
+fn note_preview(path: &std::path::Path, id: &str) -> io::Result<Option<String>> {
+    use std::io::Read;
+    if id.len() != 38 {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    std::fs::File::open(path)?.take(320).read_to_end(&mut buf)?;
+    let end = std::str::from_utf8(&buf).map_or_else(|e| e.valid_up_to(), str::len);
+    Ok(Some(String::from_utf8_lossy(&buf[..end]).into_owned()))
+}
+
+fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<Item>> {
+    use std::fs;
     let mut items = vec![];
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -266,16 +280,9 @@ fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<u8>> {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        let preview = if id.len() == 38 {
-            let mut buf = Vec::new();
-            match fs::File::open(entry.path()) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                result => result?.take(320).read_to_end(&mut buf)?,
-            };
-            let end = std::str::from_utf8(&buf).map_or_else(|e| e.valid_up_to(), str::len);
-            Some(String::from_utf8_lossy(&buf[..end]).into_owned())
-        } else {
-            None
+        let preview = match note_preview(&entry.path(), &id) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            result => result?,
         };
         items.push(Item {
             id,
@@ -285,7 +292,7 @@ fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<u8>> {
         });
     }
     items.sort_by(|a, b| (b.time, &b.id).cmp(&(a.time, &a.id)));
-    Ok(serde_json::to_vec(&items)?)
+    Ok(items)
 }
 
 #[derive(Deserialize)]
@@ -397,19 +404,6 @@ async fn download(
     Ok(response)
 }
 
-async fn remove(State(s): State<Share>, Query(q): Query<Key>) -> Result<Status, Status> {
-    if !valid(&q.id) {
-        return Err(Status::BAD_REQUEST);
-    }
-    s.storage
-        .lock()
-        .unwrap()
-        .remove(&s.dir.join(q.id))
-        .map_err(disk)?;
-    s.revision.fetch_add(1, Ordering::Release);
-    Ok(Status::NO_CONTENT)
-}
-
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
@@ -512,7 +506,11 @@ async fn host(
         .route("/api/logout", post(logout))
         .route("/api", get(list).post(upload))
         .route("/api/image", get(images::preview))
-        .route("/api/item", get(download).delete(remove))
+        .route("/api/item", get(download).delete(trash::remove))
+        .route(
+            "/api/trash",
+            get(trash::list).post(trash::restore).delete(trash::purge),
+        )
         .layer(middleware::from_fn_with_state(share.clone(), guard))
         .with_state(share);
     let result = axum_server::from_tcp_rustls(listener.into_std()?, tls)?
@@ -605,10 +603,11 @@ async fn inbox_round_trip() {
         axum::body::to_bytes(file.into_body(), 100).await.unwrap(),
         bytes
     );
-    assert_eq!(
-        remove(State(s.clone()), Query(Key { id })).await,
-        Ok(Status::NO_CONTENT)
-    );
+    let deleted = trash::remove(State(s.clone()), Query(Key { id }))
+        .await
+        .unwrap();
+    assert_eq!(deleted.item.size, bytes.len() as u64);
+    assert!(read_inbox(dir.path()).unwrap().is_empty());
     assert_eq!(s.revision.load(Ordering::Acquire), 3);
     let too_large = upload(
         State(s),
@@ -617,7 +616,7 @@ async fn inbox_round_trip() {
     )
     .await;
     assert_eq!(too_large, Err(Status::PAYLOAD_TOO_LARGE));
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 #[test]

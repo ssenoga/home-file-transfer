@@ -19,7 +19,7 @@ Test the four sharing flows across devices before release.
 
 Recover accidentally deleted items, group related files and make saved content easier to find.
 
-- [ ] Add Undo, restore and permanent deletion for manual removals. Show storage use and allow a configurable recovery period. Keep scheduled expiry separate.
+- [x] Add Undo, restore and permanent deletion for manual removals. Show storage use and allow a configurable recovery period. Keep scheduled expiry separate.
 - [ ] Group files sent together in one expandable card with an optional caption and Download all. Keep individual files searchable.
 - [ ] Pin links, notes and documents. Decide whether pins are shared and show how automatic cleanup affects them.
 - [ ] Search full notes on the host, including matches beyond the first 320 bytes.

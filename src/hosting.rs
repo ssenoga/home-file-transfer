@@ -57,10 +57,27 @@ async fn cleanup(s: &Share, age: Duration) -> io::Result<()> {
     Ok(())
 }
 
+fn days_setting(name: &str) -> io::Result<Option<u32>> {
+    std::env::var_os(name)
+        .map(|value| {
+            value
+                .to_str()
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|&n| n > 0)
+                .ok_or_else(|| io::Error::other(format!("{name} must be a positive whole number")))
+        })
+        .transpose()
+}
+
 pub fn schedule(s: &Share) -> io::Result<()> {
+    let keep_days = days_setting("HOMEDROP_KEEP_DAYS")?;
+    if let Some(days) = days_setting("HOMEDROP_TRASH_DAYS")? {
+        s.storage.lock().unwrap().trash.days = days;
+    }
     let pending = s.clone();
     tokio::spawn(async move {
         loop {
+            crate::trash::expire(&pending);
             if let Err(e) = pending
                 .storage
                 .lock()
@@ -72,14 +89,7 @@ pub fn schedule(s: &Share) -> io::Result<()> {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
-    let Some(value) = std::env::var_os("HOMEDROP_KEEP_DAYS") else {
-        return Ok(());
-    };
-    let days = value
-        .to_str()
-        .and_then(|v| v.parse::<u32>().ok())
-        .filter(|&n| n > 0)
-        .ok_or_else(|| io::Error::other("HOMEDROP_KEEP_DAYS must be a positive whole number"))?;
+    let Some(days) = keep_days else { return Ok(()) };
     println!("Cleanup enabled. Shared items older than {days} days will be deleted.");
     let s = s.clone();
     tokio::spawn(async move {

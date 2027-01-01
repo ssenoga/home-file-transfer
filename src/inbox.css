@@ -67,7 +67,9 @@ progress{accent-color:var(--blue);width:100%;min-width:0}
 textarea{width:100%;resize:vertical;min-height:118px;margin:8px 0;line-height:1.55;font-size:14px;background:#fafbfe}
 ::placeholder{color:#697997}
 #shortcut{font-size:12px}
-#usage{padding-top:16px;margin-top:20px;border-top:1px solid var(--line);color:var(--muted);gap:8px}
+#usage{padding-top:12px;margin-top:16px;border-top:1px solid var(--line);color:var(--muted);gap:4px 8px;flex-wrap:wrap}
+#storage{flex:1;min-width:90px}
+#open-trash{color:var(--blue);font-size:13px;padding:4px 6px}
 .heading{flex-wrap:wrap}
 .heading h2{display:flex;align-items:center;font-size:30px;gap:12px}
 #count{color:#465f9d;font-weight:650;font-size:14px;letter-spacing:0;background:#e6ecfa;border-radius:8px;padding:3px 9px}
@@ -141,6 +143,17 @@ button.cover:hover{filter:brightness(.96)}
 #empty button{margin-top:15px}
 dialog{width:min(94vw,398px);border:0;color:inherit;border-radius:18px;padding:24px;text-align:center;box-shadow:0 20px 80px #0a173633}
 dialog::backdrop{background:#11204499}
+#trash{width:min(94vw,500px);padding:18px;text-align:left}
+#trash .viewer-bar{padding:0 0 8px;justify-content:space-between}
+#trash-items{list-style:none;padding:0;margin:12px 0 0;max-height:58dvh;overflow:auto}
+#trash-items li{border-top:1px solid var(--line);padding:12px 0 6px;overflow-wrap:anywhere}
+#trash-items small{display:block;margin:3px 0 6px}
+.restore,#undo{color:var(--blue);background:var(--pale)}
+.purge,#trash-error{color:#b13b48}
+#removed{display:flex;align-items:center;gap:8px;position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:4;padding:8px 8px 8px 15px;border-radius:14px;box-shadow:0 4px 16px #18284b33;background:var(--ink);color:white;width:max-content;max-width:94vw;font-size:14px}
+#dismiss{color:white}
+#dismiss:hover{background:#ffffff22}
+main:has(#removed:not([hidden])) #arrived{bottom:100px}
 #pair-dialog img{width:100%;display:block}
 #preview{width:min(94vw,1020px);padding:0;overflow:hidden;max-height:94dvh}
 #preview[open]{display:flex;flex-direction:column}

@@ -101,7 +101,7 @@ Quick share stays visible beside the inbox as you scroll on desktop. On smaller 
 | Send text or a link | Paste it into the text box and select **Send text**. |
 | Share clipboard text | Select **Paste**, review the draft, then press Ctrl+Enter or Command+Enter to send. If browser permissions prevent reading, paste manually. HomeDrop never reads the clipboard in the background. |
 | Receive text | Select **Copy text** and paste it where you need it. |
-| Clean up | Select the trash icon and confirm to delete the shared copy for everyone. Originals and downloaded copies stay on their devices. |
+| Clean up | Select the trash icon and confirm to remove the shared copy from the inbox for everyone. Originals and downloaded copies stay on their devices. |
 
 Watch the progress bar for each file in a batch. Use the search box to filter filenames and text previews as you type. For longer notes, open the note to read beyond the first 320 bytes.
 
@@ -123,9 +123,17 @@ Uploads use 4 MiB blocks. Choose **Pause**, then **Resume**, or reconnect after 
 
 Completed downloads support HTTP byte ranges. Use your browser’s download manager to resume where supported. The host must still have the file and your browser must be signed in.
 
+### Recover removed items on the development branch
+
+After removing a file or note, select **Undo** or open **Recently deleted** beside storage usage. Anyone with inbox access can see the list, restore items or choose **Delete forever**. Recoverable items still count toward the storage limit. Permanent deletion cannot be undone.
+
+The host keeps manually removed items for seven days by default and checks for expiry at startup and hourly. Set `HOMEDROP_TRASH_DAYS` to a positive whole number before starting the host to change this period. Shortening it can permanently delete existing recoverable items on startup.
+
+Scheduled inbox cleanup bypasses Recently deleted. Restored files retain their original modification time, so scheduled cleanup may remove them on the next check.
+
 ### Control storage use
 
-The inbox shows the total size of shared files, notes and unfinished transfers. In the host app expand **Storage**, set a limit in whole GiB and choose **Save limit**. Zero means unlimited and is the default. The limit applies to shared data, separate from available disk space. Lowering it leaves existing items intact. Remove unneeded items or increase the limit to continue.
+The inbox shows the total size of shared files, notes and unfinished transfers. In the host app expand **Storage**, set a limit in whole GiB and choose **Save limit**. Zero means unlimited and is the default. The limit applies to shared data, separate from available disk space. Lowering it leaves existing items intact. To free space on the development branch, permanently delete unneeded items from **Recently deleted**. You can also increase the limit.
 
 Unfinished transfers are hidden from the inbox and cleared on startup or hourly after 24 hours of inactivity. **Discard unfinished uploads** removes all partial copies immediately after confirmation, including active transfers. Completed items are unaffected.
 
@@ -142,7 +150,7 @@ Keep the storage folder private. It includes the access code and TLS private key
 
 ## Optional automatic cleanup
 
-Cleanup is **off by default**. To permanently delete shared copies older than seven days, including existing items, start the host from a terminal with the setting below. Back up any items you want to keep first. HomeDrop checks at startup and hourly, using each item's last modification time. Originals outside the inbox are unaffected.
+Scheduled cleanup of the active inbox is **off by default**. To permanently delete shared copies older than seven days, including existing items, start the host from a terminal with the setting below. Back up any items you want to keep first. HomeDrop checks at startup and hourly, using each item's last modification time. Originals outside the inbox are unaffected.
 
 - Linux or macOS installed version — `HOMEDROP_KEEP_DAYS=7 homedrop`
 - Windows installed version in PowerShell — run `$env:HOMEDROP_KEEP_DAYS = "7"` then `& "$env:LOCALAPPDATA\Programs\HomeDrop\HomeDrop.exe"`
