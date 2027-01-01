@@ -63,11 +63,11 @@ For always-on hosting, see [Linux, Raspberry Pi and NAS setup](SERVER.md). The s
 1. Look in the host window or terminal for a web address and a 10-character access code. Keep the host running.
 2. Open the **exact address printed by the host**, including `https://` and `:8787`, in a browser on each device. The other device needs no installation.
 3. HomeDrop creates a self-signed certificate for each host IP. If your browser warns, inspect the certificate details and compare its full SHA-256 fingerprint with the one in the host window or terminal. Stop if you cannot verify a match. The certificate can change when the IP changes.
-4. Enter the **same code** on both devices and select **Connect**. On the development branch, give the browser an optional name and approve new connections in the desktop host window.
+4. Enter the **same code** on both devices and select **Connect**. Give the browser an optional name and approve new connections in the desktop host window.
 
 ### Pair with a camera
 
-Select **Pair a device** in a browser with full access. Scan the QR code on another device and verify the certificate as above. On the development branch, choose **Join verified host** only after the fingerprints match. Each QR works once for two minutes. Generating another invalidates the previous one. Closing the dialog hides the code but does not revoke it. If scanning fails, use the address and access code.
+Select **Pair a device** in a browser with full access. Scan the QR code on another device and verify the certificate as above. Choose **Join verified host** only after the fingerprints match. Each QR works once for two minutes. Generating another invalidates the previous one. Closing the dialog hides the code but does not revoke it. If scanning fails, use the address and access code.
 
 ## Remember or revoke a browser
 
@@ -75,7 +75,7 @@ Open **Device settings** beside **Pair a device** to see the eight-character bro
 
 In the host desktop window, open **Manage devices**. Match the ID, select **Revoke**, then **Confirm revoke**. HomeDrop rejects future requests from that session, changes the shared access code and invalidates the regular pairing QR. Other sessions stay connected. Use **Show** to see the new code. Revocation cannot erase previously received copies. If a computer has multiple browser profiles, revoke each affected ID.
 
-### Device management on the development branch
+### Device management
 
 In the desktop host window, open **Manage devices**. For a new code or pairing request, compare the eight-character ID on the waiting screen, choose permissions and select **Approve** or **Deny** within five minutes. Browser names are self-chosen. Check the ID even when you recognize the name. Terminal hosting still accepts the code or pairing QR immediately with full access. Use `--desktop --host` for approval and guest controls.
 
@@ -92,7 +92,7 @@ Under **Manage devices → Upload-only guest QR**, set a total allowance in MiB 
 
 The [guest upload page](docs/guest-upload.png) shows the remaining allowance and deadline. Guests cannot browse the inbox, retrieve uploads, delete items, remember a session or pair another browser. Restarting the host ends guest access. Completed uploads stay in the inbox.
 
-### Personal delivery on the development branch
+### Personal delivery
 
 Choose **Send to** in Quick share before sending a file, folder, photo or note. **Everyone** is the default shared inbox. For a personal transfer, choose an approved browser with Browse and Download permissions. Check its eight-character ID with the recipient, especially when two names match. Guests can upload to Everyone only.
 
@@ -104,7 +104,7 @@ Only the sending and receiving browser sessions can access a personal copy throu
 
 [View a sample transfer history](docs/personal-delivery.png)
 
-## Desktop controls on the development branch
+## Desktop controls
 
 Use the HomeDrop icon in the macOS menu bar or the Windows or Linux system tray to **Minimize**, **Show HomeDrop** or **Quit HomeDrop**. Minimizing keeps the host running. Quitting or closing the window stops sharing. If your Linux desktop does not display tray icons, use the window controls.
 
@@ -136,7 +136,7 @@ Both features start off. Startup uses your desktop session, so you do not need t
 
 ## Share files and text
 
-### On the development branch
+### Quick share and notes
 
 Quick share stays visible beside the inbox as you scroll on desktop. On smaller screens it scrolls with the page.
 
@@ -199,7 +199,7 @@ Uploads use 4 MiB blocks. Choose **Pause**, then **Resume**, or reconnect after 
 
 Completed downloads support HTTP byte ranges. Use your browser’s download manager to resume where supported. The host must still have the file and your browser must be signed in.
 
-### Recover removed items on the development branch
+### Recover removed items
 
 After removing a file or note, select **Undo** or open **Recently deleted** beside storage usage. Browsers with delete permission can see the list, restore items or choose **Delete forever**. Recoverable items still count toward the storage limit. Permanent deletion cannot be undone.
 
@@ -211,13 +211,13 @@ Timed notes keep their original deadline through restarts, pinning, removal and 
 
 ### Control storage use
 
-The inbox shows the total size of shared files, notes and unfinished transfers. In the host app expand **Storage**, set a limit in whole GiB and choose **Save limit**. Zero means unlimited and is the default. The limit applies to shared data, separate from available disk space. Lowering it leaves existing items intact. To free space on the development branch, permanently delete unneeded items from **Recently deleted**. You can also increase the limit.
+The inbox shows the total size of shared files, notes and unfinished transfers. In the host app expand **Storage**, set a limit in whole GiB and choose **Save limit**. Zero means unlimited and is the default. The limit applies to shared data, separate from available disk space. Lowering it leaves existing items intact. To free space, permanently delete unneeded items from **Recently deleted**. You can also increase the limit.
 
 Unfinished transfers are hidden from the inbox and cleared on startup or hourly after 24 hours of inactivity. **Discard unfinished uploads** removes all partial copies immediately after confirmation, including active transfers. Completed items are unaffected.
 
 ## Move or protect an inbox
 
-On the development branch, use [recovery and migration](MIGRATION.md) to plan an offline export, encrypt it with a separate recovery key, preview it and restore it into a new directory. The new host issues fresh credentials. Personal deliveries and deleted items stay on the old host. For live data at rest, select a directory on a mounted encrypted volume.
+Use [recovery and migration](MIGRATION.md) to plan an offline export, encrypt it with a separate recovery key, preview it and restore it into a new directory. The new host issues fresh credentials. Personal deliveries and deleted items stay on the old host. For live data at rest, select a directory on a mounted encrypted volume.
 
 ## Stop, restart and manage storage
 
