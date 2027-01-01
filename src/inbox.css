@@ -235,3 +235,20 @@ article:has(.pick:checked){border-color:var(--blue);box-shadow:0 0 0 1px var(--b
 .fresh .data strong:before{content:"New";display:inline-block;font-size:11px;color:#12614a;background:#ddf7ec;border-radius:5px;padding:1px 5px;margin-right:6px;vertical-align:1px}
 #arrived{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:3;box-shadow:0 4px 14px #18284b33;border-radius:22px;white-space:nowrap}
 @media(max-width:600px){.tools{flex:auto;justify-content:space-between}.list .pick{width:16px;height:16px}#batch span{width:100%}}
+#destination{display:grid;gap:6px;margin-bottom:14px;font-weight:600;font-size:14px}
+#recipient{width:100%;font-weight:500}
+#delivery-limit,#history p{font-weight:400;color:var(--muted);line-height:1.5}
+#open-history,.delivery{color:var(--blue);font-size:13px;padding:4px 0;min-height:30px}
+.delivery{white-space:normal;text-align:left;overflow-wrap:anywhere;line-height:1.4}
+#history{width:min(94vw,560px);text-align:left;max-height:85dvh}
+#history p{margin:10px 0;font-size:14px}
+#active-transfer{display:grid;gap:6px;justify-items:start;background:var(--pale);padding:14px;border-radius:12px;overflow-wrap:anywhere}
+#transfers{padding:0;list-style:none}
+#transfers li{display:grid;justify-items:start;gap:6px;padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#transfers span{color:var(--blue);font-size:14px}
+@media(min-width:601px) and (max-width:800px){
+ #destination{grid-column:1/-1;grid-row:1;margin-bottom:0}
+ #file-box,#note{grid-row:2}
+ #usage{grid-row:3}
+ #transfer{grid-row:4}
+}

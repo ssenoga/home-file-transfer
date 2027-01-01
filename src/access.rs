@@ -60,7 +60,7 @@ impl Device {
             "/api" => read && p.browse,
             "/api/transfer" => p.browse && p.upload,
             "/api/item" if *method == Method::DELETE => p.browse && p.delete,
-            "/api/item" | "/api/image" | "/api/search" => p.browse && p.download,
+            "/api/item" | "/api/image" | "/api/search" | "/api/confirm" => p.browse && p.download,
             "/api/trash" => p.browse && p.delete,
             _ => false,
         }

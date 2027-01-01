@@ -86,7 +86,7 @@ pub async fn list(
         .items
         .iter()
         .rev()
-        .filter(|(_, item)| !crate::expired(&item.id))
+        .filter(|(_, item)| session.visible(&item.id, item.group.as_ref()))
         .map(|(key, item)| Deleted {
             key: key.clone(),
             item: item.clone(),
@@ -113,9 +113,7 @@ pub async fn remove(
         return Err(Status::BAD_REQUEST);
     }
     let mut store = s.storage.lock().unwrap();
-    if crate::expired(&id) {
-        return Err(Status::NOT_FOUND);
-    }
+    session.check_item(&s, &id)?;
     let path = s.dir.join(&id);
     let meta = fs::symlink_metadata(&path).map_err(disk)?;
     if !meta.is_file() {
@@ -134,7 +132,7 @@ pub async fn remove(
     }
     store.untrack(&id);
     let mut item = Item {
-        expires: crate::deadline(&id),
+        expires: storage::expiry(&id, group.as_ref()),
         group,
         id,
         time,
@@ -154,10 +152,14 @@ pub struct Selection {
     key: String,
 }
 
-pub async fn restore(State(s): State<Share>, Query(q): Query<Selection>) -> Result<Status, Status> {
+pub async fn restore(
+    axum::Extension(session): axum::Extension<crate::Session>,
+    State(s): State<Share>,
+    Query(q): Query<Selection>,
+) -> Result<Status, Status> {
     let mut store = s.storage.lock().unwrap();
     let item = store.trash.items.get(&q.key).ok_or(Status::NOT_FOUND)?;
-    if crate::expired(&item.id) {
+    if !session.visible(&item.id, item.group.as_ref()) {
         return Err(Status::NOT_FOUND);
     }
     let folder = s.dir.join(&q.key);
@@ -175,7 +177,7 @@ pub async fn restore(State(s): State<Share>, Query(q): Query<Selection>) -> Resu
     )
     .map_err(disk)?;
     let restored = store.trash.items.remove(&q.key).unwrap();
-    store.track(&restored.id);
+    store.track(&restored.id, restored.expires);
     let _ = fs::remove_dir(folder);
     s.revision.fetch_add(1, Ordering::Release);
     Ok(Status::NO_CONTENT)
@@ -190,8 +192,17 @@ fn discard(store: &mut Storage, dir: &Path, key: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub async fn purge(State(s): State<Share>, Query(q): Query<Selection>) -> Result<Status, Status> {
-    discard(&mut s.storage.lock().unwrap(), &s.dir, &q.key).map_err(disk)?;
+pub async fn purge(
+    axum::Extension(session): axum::Extension<crate::Session>,
+    State(s): State<Share>,
+    Query(q): Query<Selection>,
+) -> Result<Status, Status> {
+    let mut store = s.storage.lock().unwrap();
+    let item = store.trash.items.get(&q.key).ok_or(Status::NOT_FOUND)?;
+    if !session.visible(&item.id, item.group.as_ref()) {
+        return Err(Status::NOT_FOUND);
+    }
+    discard(&mut store, &s.dir, &q.key).map_err(disk)?;
     Ok(Status::NO_CONTENT)
 }
 
@@ -238,16 +249,19 @@ async fn recovery_survives_restart_and_preserves_existing_items() {
     assert_eq!(s.storage.lock().unwrap().used, 5);
     fs::write(&path, "new").unwrap();
     assert_eq!(
-        restore(State(s.clone()), query()).await,
+        restore(crate::test_session(&s), State(s.clone()), query()).await,
         Err(Status::CONFLICT)
     );
     assert_eq!(fs::read(&path).unwrap(), b"new");
     fs::remove_file(&path).unwrap();
     assert_eq!(
-        restore(State(s.clone()), query()).await,
+        restore(crate::test_session(&s), State(s.clone()), query()).await,
         Ok(Status::NO_CONTENT)
     );
-    assert_eq!(purge(State(s), query()).await, Err(Status::NOT_FOUND));
+    assert_eq!(
+        purge(crate::test_session(&s), State(s), query()).await,
+        Err(Status::NOT_FOUND)
+    );
     assert_eq!(fs::read(path).unwrap(), b"hello");
 }
 

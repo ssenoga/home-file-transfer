@@ -82,7 +82,7 @@ fn render(path: &Path, expected: ImageFormat, edge: u32) -> Result<Picture, Stat
 }
 
 fn permitted(id: &str) -> Result<ImageFormat, Status> {
-    if !valid(id) || id.get(36..39) != Some("-f-") {
+    if !valid(id) || !matches!(id.get(36..39), Some("-f-" | "-p-")) {
         return Err(Status::BAD_REQUEST);
     }
     match ImageFormat::from_path(id) {
@@ -94,9 +94,11 @@ fn permitted(id: &str) -> Result<ImageFormat, Status> {
 }
 
 pub async fn preview(
+    axum::Extension(session): axum::Extension<crate::Session>,
     State(s): State<Share>,
     Query(q): Query<ImageQuery>,
 ) -> Result<impl IntoResponse, Status> {
+    session.check_item(&s, &q.id)?;
     let format = permitted(&q.id)?;
     let path = s.dir.join(&q.id);
     let meta = tokio::fs::symlink_metadata(&path).await.map_err(disk)?;

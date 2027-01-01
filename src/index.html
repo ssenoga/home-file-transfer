@@ -44,13 +44,20 @@
 <div class="wrap">
 <form hidden>
 <h2>Join your shared inbox</h2>
-<p>Enter the access code shown on the computer running HomeDrop.</p>
+<p>Before connecting, open the certificate details in your browser’s site information or warning screen. Compare the entire SHA-256 fingerprint with the one on the host. Stop if they differ or you cannot verify it.</p>
+<p id="join-tip">Enter the code shown on the host after verifying the certificate.</p>
 <input aria-label="Access code" placeholder="Access code" autocomplete="off" required maxlength="10" spellcheck="false">
 <input id="device-name" aria-label="Device name" placeholder="Device name (optional)" maxlength="40" autocomplete="off">
 <button class="primary">Connect</button>
 </form>
 <p role="status" id="msg"></p>
 <main hidden>
+<dialog id="history" aria-labelledby="history-title">
+<div class="viewer-bar"><h2 id="history-title">Transfer history</h2><button id="history-close" autofocus>Close</button></div>
+<p>Only items still in your inbox appear here. Confirm receipt after you have received a personal item.</p>
+<div id="active-transfer" hidden><strong></strong><span></span><button id="retry-transfer" class="primary" hidden>Retry</button></div>
+<ul id="transfers"></ul>
+</dialog>
 <p id="access-info" role="status" hidden></p>
 <dialog id="trash" aria-labelledby="trash-title">
 <div class="viewer-bar"><h2 id="trash-title">Recently deleted</h2><button id="trash-close" aria-label="Close recently deleted" class="square" autofocus><svg class="icon"><use href="#i-close"/></svg></button></div>
@@ -92,6 +99,11 @@
 </dialog>
 <aside id="composer" aria-label="Send to inbox">
 <h2>Quick share</h2>
+<div id="destination">
+<label for="recipient">Send to</label>
+<select id="recipient"><option value="">Everyone</option></select>
+<small id="delivery-limit" hidden>Only you and the recipient can see this in HomeDrop. Personal copies expire within 24 hours.</small>
+</div>
 <div id="file-box">
 <button id="drop">
 <svg width="140" height="94" viewBox="0 0 140 94" aria-hidden="true">
@@ -125,6 +137,7 @@
 <small id="expiry-warning" hidden>Expiry permanently deletes this shared text, even if pinned or in Recently deleted.</small>
 <div class="send-row"><small id="shortcut">Ctrl + Enter</small><button id="send" class="primary"><svg class="icon"><use href="#i-send"/></svg>Send text</button></div></div>
 <div id="usage"><svg class="icon"><use href="#i-drive"/></svg><small id="storage"></small>
+<button id="open-history">Transfer history</button>
 <button id="open-trash" aria-haspopup="dialog">Recently deleted</button></div>
 </aside>
 <section id="inbox" aria-label="Shared inbox">
@@ -165,6 +178,21 @@
 const $=s=>document.querySelector(s)
 const form=$('form'),main=$('main'),msg=$('#msg'),state=$('#state'),drop=$('#drop'),files=$('#files'),note=$('textarea')
 const search=$('[type=search]'),progress=$('progress'),kind=$('#kind')
+const recipient=$('#recipient'),historyDialog=$('#history')
+recipient.onchange=()=>{
+ $('#delivery-limit').hidden=!recipient.value
+ expiry.querySelector('[value="168"]').disabled=!!recipient.value
+ if(recipient.value&&expiry.value==='168')expiry.value='24'
+}
+function destinations(devices){
+ const selected=recipient.value
+ const choices=[new Option('Everyone',''),...devices.map(d=>new Option(d.name+(d.online?' · Online':' · Offline'),d.id))]
+ if(selected&&!devices.some(d=>d.id===selected))choices.push(new Option('Unavailable · Choose another device',selected))
+ if(choices.length!==recipient.length||choices.some((o,i)=>o.value!==recipient[i].value||o.text!==recipient[i].text)){
+  recipient.replaceChildren(...choices)
+  recipient.value=selected
+ }
+}
 let session,rights={}
 let version='',loading=false,known=null,alerts=false,generation=0
 const sent=new Set(),uploadIds=new Map()
@@ -176,6 +204,13 @@ function signedOut(discard=false){
  else if(!main.hidden)draft=note.value
  if(!draft){expiry.value='';expiry.onchange()}
  session=null
+ if(historyDialog.open)historyDialog.close()
+ $('#transfers').replaceChildren()
+ $('#active-transfer').hidden=true
+ $('#active-transfer strong').textContent=$('#active-transfer span').textContent=''
+ if(discard||!draft)recipient.value=''
+ recipient.onchange()
+ destinations([])
  generation++
  version=''
  known=pending=null
@@ -245,7 +280,7 @@ function arrivals(items){
  let fresh=false
  for(const item of items){
   const isNew=known ? !known.has(item.id) : seen!==null&&item.time>Number(seen)
-  if(isNew&&!sent.has(item.id.slice(0,36))){
+  if(isNew&&item.delivery?.from!==session.address&&!sent.has(item.id.slice(0,36))){
    freshIds.add(item.id)
    fresh=true
   }
@@ -320,7 +355,7 @@ window.addEventListener('storage',event=>{
 function grouped(items){
  const groups=new Map()
  for(const item of items){
-  const key=item.bundle||item.id
+  const key=item.bundle?JSON.stringify([item.bundle,item.delivery?.from,item.delivery?.to]):item.id
   if(!groups.has(key))groups.set(key,[])
   groups.get(key).push(item)
  }
@@ -411,7 +446,7 @@ function render(){
  }
  const expanded=new Set([...itemsBox.querySelectorAll('.bundle[open]')].map(card=>card.dataset.bundle))
  itemsBox.replaceChildren(...cards.slice(page*pageSize,(page+1)*pageSize).map(item=>
-  Array.isArray(item)?bundleCard(item,expanded.has(item[0].bundle)):previous.get(item.id)||row(item)))
+  Array.isArray(item)?bundleCard(item,expanded.has(item[0].bundle)):(item.delivery?row(item):previous.get(item.id)||row(item))))
  if(preview.open)updateGallery()
 }
 function filter(){
@@ -471,7 +506,7 @@ async function request(url,method='GET',body,code='1',signal){
 }
 const CHUNK=4*1024*1024
 const folder=$('#folder')
-let paused=false,retryBatch=[],retryBundle=null
+let paused=false,retryBatch=[],retryBundle=null,retryTo=''
 function sizeLabel(bytes){
  const unit=bytes>=1024**3?3:bytes>=1024**2?2:bytes>=1024?1:0
  return (bytes/1024**unit).toLocaleString(undefined,{maximumFractionDigits:2})+' '+['B','KiB','MiB','GiB'][unit]
@@ -626,7 +661,7 @@ async function hash(bytes){
  const digest=await crypto.subtle.digest('SHA-256',bytes)
  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
 }
-async function transfer(file,label,bundle){
+async function transfer(file,label,bundle,to){
  if(file.size>8*1024**3)throw Error('Files and folder archives must each fit within 8 GiB.')
  progress.hidden=false
  progress.max=file.size||1
@@ -639,7 +674,7 @@ async function transfer(file,label,bundle){
   hashes+=await hash(block)
   progress.value+=block.length
  }
- const key='homedrop-upload-'+await hash(new TextEncoder().encode(JSON.stringify([file.name,file.size,hashes])))
+ const key='homedrop-upload-'+await hash(new TextEncoder().encode(JSON.stringify([file.name,file.size,hashes,...(to?[session.address,to]:[])])))
  let id=uploadIds.get(key)||crypto.randomUUID()
  try{
   const saved=JSON.parse(localStorage.getItem(key))
@@ -647,10 +682,11 @@ async function transfer(file,label,bundle){
   localStorage.setItem(key,JSON.stringify({id,time:Date.now()}))
  }catch{}
  uploadIds.set(key,id)
- const url='/api/transfer?'+new URLSearchParams({id,name:file.name,total:file.size,...bundle})
+ const url='/api/transfer?'+new URLSearchParams({id,name:file.name,total:file.size,...bundle,...(to?{to}:{})})
  const [offset,complete]=await (await request(url)).json()
  if(!complete){
   let pos=0
+  const started=performance.now()
   progress.value=offset
   msg.textContent=(offset?'Resuming ':'Sending ')+label
   for await(const block of blocks(file)){
@@ -662,6 +698,9 @@ async function transfer(file,label,bundle){
     const start=Math.max(pos,offset)
     await request(url+'&offset='+start,'POST',block.subarray(start-pos))
     progress.value=end
+    const rate=(end-offset)*1000/Math.max(1,performance.now()-started)
+    const seconds=Math.ceil((file.size-end)/rate)
+    $('#active-transfer span').textContent=msg.textContent=label+' · '+sizeLabel(rate)+'/s · '+(seconds>=60?Math.ceil(seconds/60)+' min':seconds+' s')+' left'
    }
    pos=end
   }
@@ -685,6 +724,41 @@ const imageUrl=item=>'/api/image?id='+encodeURIComponent(item.id)
 const canView=item=>item.kind==='images'&&item.size<=32*1024**2
 const expires=item=>item.expires?'Expires '+dateFormat.format(item.expires):''
 const meta=item=>(item.sender?item.sender+' · ':'')+sizeLabel(item.size)+' · '+(expires(item)||dateFormat.format(item.time))
+function deliveryStatus(item){
+ const d=item.delivery
+ if(!d)return 'On host · Everyone'
+ return 'To '+d.recipient+' · '+(d.received?'Receipt confirmed '+dateFormat.format(d.received):d.to===session.address&&rights.download?'Awaiting your confirmation':'On host · Awaiting confirmation')
+}
+function showHistory(items){
+ const list=$('#transfers')
+ list.replaceChildren()
+ if(!items.length)list.append(element('li','No transfers yet.'))
+ for(const item of items){
+  const li=element('li','')
+  li.dataset.id=item.id
+  const title=item.kind==='text'?item.name.trim().split('\n')[0]||'Text note':item.name
+  li.append(element('strong',title),
+   element('small',dateFormat.format(item.time)+' · '+sizeLabel(item.size)+' · From '+(item.sender||'Unknown')),
+   element('span',deliveryStatus(item)))
+  if(item.expires)li.append(element('small',expires(item)))
+  if(item.delivery?.to===session.address&&!item.delivery.received&&rights.download){
+   const confirm=element('button','Confirm receipt')
+   confirm.className='primary'
+   confirm.onclick=async()=>{
+    confirm.disabled=true
+    try{
+     await request('/api/confirm?id='+encodeURIComponent(item.id),'POST')
+     confirm.textContent='Confirmed'
+     await refresh()
+    }catch(e){confirm.disabled=false;li.append(element('span',e.message))}
+   }
+   li.append(confirm)
+  }
+  list.append(li)
+ }
+}
+$('#open-history').onclick=()=>{showHistory(pending||allItems);historyDialog.showModal()}
+$('#history-close').onclick=()=>historyDialog.close()
 let current,previewRequest
 $('#preview-close').onclick=()=>preview.close()
 preview.onclose=()=>{
@@ -866,6 +940,17 @@ function row(item){
  const details=element('small',meta(item))
  if(item.expires){details.className='expires';details.title=expires(item)}
  data.append(title,details)
+ if(item.delivery){
+  const status=element('button',deliveryStatus(item))
+  status.className='delivery'
+  status.onclick=()=>{
+   $('#open-history').click()
+   const entry=[...$('#transfers').children].find(el=>el.dataset.id===item.id)
+   entry?.scrollIntoView({block:'center'})
+   entry?.querySelector('button')?.focus()
+  }
+  data.append(status)
+ }
  const previewable=rights.download&&(isText||canView(item)||(/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024))
  const cover=element(previewable?'button':'div','')
  cover.className='cover'
@@ -974,8 +1059,8 @@ async function refresh(){
  try{
   const current=await (await request('/api/session')).json()
   if(started!==generation)return
-  if(session&&(current.browser!==session.browser||Object.keys(current.permissions).some(key=>current.permissions[key]!==session.permissions[key]))){
-   signedOut(current.browser!==session.browser)
+  if(session&&(current.address!==session.address||Object.keys(current.permissions).some(key=>current.permissions[key]!==session.permissions[key]))){
+   signedOut(current.address!==session.address)
    setTimeout(refresh,0)
    return
   }
@@ -988,6 +1073,8 @@ async function refresh(){
   $('#pair').hidden=!rights.browse||!rights.download||!rights.delete||!rights.upload
   $('#composer').hidden=!rights.upload&&!rights.browse
   for(const node of $('#composer').children)node.hidden=!rights.upload
+  $('#destination').hidden=!rights.browse||!rights.upload
+  destinations(current.recipients)
   $('#usage').hidden=!rights.browse
   $('#inbox').hidden=!rights.browse
   $('#open-trash').hidden=!rights.delete
@@ -999,7 +1086,7 @@ async function refresh(){
    rights.upload?'Upload only · The host has limited inbox access.':'The host has paused your access.'
   if(info.textContent!==message)info.textContent=message
   form.hidden=true
-  if(main.hidden&&draft&&rights.upload){note.value=draft;draft=''}
+  if(draft&&rights.upload){note.value=draft;draft=''}
   $('nav').hidden=main.hidden=state.hidden=false
   state.classList.remove('offline')
   state.textContent=current.pending?'Waiting':'Connected'
@@ -1018,6 +1105,7 @@ async function refresh(){
     item.name=item.preview??item.id.slice(39)
     item.kind=item.preview!==null?'text':/\.(png|jpe?g|webp|gif)$/i.test(item.name)?'images':'files'
    }
+   if(historyDialog.open)showHistory(items)
    arrivals(items)
    version=response.headers.get('X-Inbox-Version')
   }
@@ -1033,7 +1121,13 @@ async function connect(code){
 }
 form.onsubmit=e=>{
  e.preventDefault()
- connect($('input').value.trim().toLowerCase())
+ const code=pairCode||$('input').value.trim().toLowerCase()
+ pairCode=null
+ $('input').hidden=false
+ $('input').required=true
+ $('#join-tip').textContent='Enter the code shown on the host after verifying the certificate.'
+ $('form button').textContent='Connect'
+ connect(code)
 }
 const dialog=$('#pair-dialog'),qr=$('#pair-dialog img')
 let pairTimer
@@ -1058,14 +1152,15 @@ bundleDialog.onclose=()=>{
  caption.value=files.value=''
  $('#send-bundle').onclick=null
 }
-async function send(batch,bundle=null){
+async function send(batch,bundle=null,to=recipient.value){
+ if(to&&!session?.recipients.some(d=>d.id===to))return showError(Error('Recipient unavailable. Choose another device before sending.'))
  if(!rights.upload||drop.disabled||!batch.length)return
  if(rights.browse&&batch.length>1&&!bundle){
   $('#bundle-title').textContent='Share '+batch.length+' files?'
   $('#send-bundle').onclick=()=>{
    const info={bundle:crypto.randomUUID(),caption:caption.value.trim()}
    bundleDialog.close()
-   send(batch,info)
+   send(batch,info,to)
   }
   bundleDialog.showModal()
   return
@@ -1073,32 +1168,47 @@ async function send(batch,bundle=null){
  paused=false
  retryBatch=batch
  retryBundle=bundle
+ retryTo=to
+ recipient.disabled=true
+ const active=$('#active-transfer')
+ active.hidden=false
+ $('#active-transfer strong').textContent=session.name+' → '+(session.recipients.find(d=>d.id===to)?.name||'Everyone')
+ $('#retry-transfer').hidden=true
  $('#resume').hidden=true
  $('#pause').hidden=!rights.browse||batch[0]===note
  drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=expiry.disabled=note.disabled=true
  try{
   msg.className=''
   for(const [i,file] of batch.entries()){
+   $('#active-transfer span').textContent=file===note?'Sending text…':'Preparing '+file.name
    if(file!==note){
     if(!rights.browse){
      msg.textContent='Sending '+file.name+'…'
      await request('/api?name='+encodeURIComponent(file.name),'POST',file)
-    }else sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name,bundle))
+    }else sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name,bundle,to))
    }else{
     msg.textContent='Sending text…'
-    const url=expiry.value?'/api?hours='+expiry.value:'/api'
+    const params=new URLSearchParams()
+    if(expiry.value)params.set('hours',expiry.value)
+    if(to)params.set('to',to)
+    const url=params.size?'/api?'+params:'/api'
     sent.add(await (await request(url,'POST',note.value)).text())
     note.value=expiry.value=''
     expiry.onchange()
    }
    retryBatch=batch.slice(i+1)
   }
+  active.hidden=true
   msg.textContent=rights.browse?'':'Sent to the host.'
   retryBundle=null
  }catch(e){
   showError(e)
-  $('#resume').hidden=main.hidden||!retryBatch[0]||retryBatch[0]===note
+  $('#active-transfer span').textContent=e.message
+  $('#retry-transfer').hidden=$('#resume').hidden=main.hidden||!retryBatch[0]||retryBatch[0]===note
+  $('#retry-transfer').textContent=paused?'Resume':'Retry'
+  if(retryBatch[0]===note)active.hidden=true
  }finally{
+  recipient.disabled=false
   progress.hidden=$('#pause').hidden=true
   drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=expiry.disabled=note.disabled=false
   files.value=folder.value=''
@@ -1106,7 +1216,12 @@ async function send(batch,bundle=null){
  }
 }
 $('#pause').onclick=()=>{paused=true;msg.textContent='Pausing after this block…'}
-$('#resume').onclick=()=>send(retryBatch,retryBundle)
+$('#retry-transfer').onclick=$('#resume').onclick=()=>{
+ if(historyDialog.open)historyDialog.close()
+ recipient.value=retryTo
+ recipient.onchange()
+ send(retryBatch,retryBundle,retryTo)
+}
 $('#chooseFolder').hidden=!('webkitdirectory' in folder)
 $('#chooseFolder').onclick=()=>folder.click()
 folder.onchange=async()=>{
@@ -1140,10 +1255,14 @@ drop.ondragleave=()=>drop.classList.remove('over')
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over')
  if([...e.dataTransfer.items].some(item=>item.webkitGetAsEntry?.()?.isDirectory))return showError(Error('Use Send folder as ZIP to keep nested files together.'))
  send([...e.dataTransfer.files])}
-const token=new URLSearchParams(location.hash.slice(1)).get('pair')
-if(token){
+let pairCode=new URLSearchParams(location.hash.slice(1)).get('pair')
+if(pairCode){
  history.replaceState(null,'','/')
- connect(token)
+ form.hidden=false
+ $('input').hidden=true
+ $('input').required=false
+ $('#join-tip').textContent='Your invitation is ready. Verify the host before joining.'
+ $('form button').textContent='Join verified host'
 }else refresh()
 setInterval(()=>{if(!main.hidden&&(!document.hidden||alerts))refresh()},2500)
 </script>

@@ -33,7 +33,7 @@ fn partial(name: &str) -> bool {
     })
 }
 
-pub fn expire_notes(s: &Share) {
+pub fn expire_items(s: &Share) {
     let mut store = s.storage.lock().unwrap();
     let now = crate::trash::now();
     let due: Vec<_> = store
@@ -48,7 +48,7 @@ pub fn expire_notes(s: &Share) {
                 if e.kind() == io::ErrorKind::NotFound {
                     store.untrack(&id);
                 } else {
-                    eprintln!("Could not expire note: {e}");
+                    eprintln!("Could not expire item: {e}");
                 }
             }
         }
@@ -57,13 +57,15 @@ pub fn expire_notes(s: &Share) {
 }
 
 impl Storage {
-    pub fn track(&mut self, id: &str) {
-        if let Some(time) = crate::deadline(id) {
+    pub fn track(&mut self, id: &str, expires: Option<u64>) {
+        if let Some(time) = expires {
             self.timed.insert((time, id.to_owned()));
         }
     }
     pub fn untrack(&mut self, id: &str) {
-        if let Some(time) = crate::deadline(id) {
+        if crate::delivery::personal(id) {
+            self.timed.retain(|(_, key)| key != id);
+        } else if let Some(time) = crate::deadline(id) {
             self.timed.remove(&(time, id.to_owned()));
         }
     }
@@ -95,7 +97,12 @@ impl Storage {
                 continue;
             }
             let len = item.metadata()?.len();
-            storage.track(&name);
+            let group = if crate::delivery::personal(&name) {
+                Bundle::load(dir, &name)?
+            } else {
+                None
+            };
+            storage.track(&name, expiry(&name, group.as_ref()));
             storage.used += len;
             if partial(&name) {
                 storage.pending += len;
@@ -121,7 +128,13 @@ impl Storage {
             .and_then(|name| name.to_str())
             .filter(|id| valid(id))
         {
-            self.untrack(id);
+            if !path
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|n| n.to_string_lossy().starts_with("trash-"))
+            {
+                self.untrack(id);
+            }
             Bundle::clear(path.parent().unwrap(), id);
         }
         self.used = self.used.saturating_sub(meta.len());
@@ -154,11 +167,20 @@ impl Storage {
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Bundle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<crate::delivery::Delivery>,
     #[serde(default)]
     pub sender: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bundle: Option<String>,
     pub caption: String,
+}
+
+pub fn expiry(id: &str, group: Option<&Bundle>) -> Option<u64> {
+    group
+        .and_then(|g| g.delivery.as_ref())
+        .map(|d| d.expires)
+        .or_else(|| crate::deadline(id))
 }
 
 impl Bundle {
@@ -206,6 +228,7 @@ pub fn publish(source: &Path, dir: &Path, id: &str, group: Option<&Bundle>) -> i
 
 #[derive(Deserialize)]
 pub struct Transfer {
+    pub to: Option<String>,
     pub id: String,
     pub name: String,
     pub total: u64,
@@ -217,14 +240,29 @@ pub struct Transfer {
 }
 
 impl Transfer {
+    // A partial or completed personal upload can only be resumed by this pair.
+    fn bind(&mut self, session: &crate::Session) -> Result<(), Status> {
+        if let Some(to) = &self.to {
+            self.destination()?;
+            let key = access::digest(&format!(
+                "{}:{}:{}:{}:{}",
+                session.address, to, self.id, self.total, self.name
+            ));
+            self.id = Uuid::try_parse(&key[..32]).unwrap().to_string();
+        }
+        Ok(())
+    }
+
     // Unbound UUID-only partials still count toward the quota but cannot be resumed safely.
     fn part_name(&self) -> String {
-        let key = access::digest(&format!("{}:{}:{}", self.id, self.total, self.name));
+        let prefix = if self.to.is_some() { "personal:" } else { "" };
+        let key = access::digest(&format!("{prefix}{}:{}:{}", self.id, self.total, self.name));
         format!("{key}.part")
     }
 
     fn destination(&self) -> Result<String, Status> {
-        let name = format!("{}-f-{}", self.id, self.name);
+        let kind = if self.to.is_some() { "p" } else { "f" };
+        let name = format!("{}-{kind}-{}", self.id, self.name);
         if self.id.len() != 36 || !valid(&name) || name.len() > 255 {
             return Err(Status::BAD_REQUEST);
         }
@@ -255,12 +293,16 @@ fn length(path: &Path) -> Result<Option<u64>, Status> {
 }
 
 pub async fn status(
+    axum::Extension(session): axum::Extension<crate::Session>,
     State(s): State<Share>,
-    Query(q): Query<Transfer>,
+    Query(mut q): Query<Transfer>,
 ) -> Result<Json<(u64, bool)>, Status> {
+    session.delivery(&s.access.lock().unwrap(), q.to.as_deref(), None)?;
+    q.bind(&session)?;
     let dest = q.destination()?;
     let _guard = s.storage.lock().unwrap();
-    if let Some(len) = length(&s.dir.join(dest))? {
+    if let Some(len) = length(&s.dir.join(&dest))? {
+        session.check_item(&s, &dest)?;
         if len != q.total {
             return Err(Status::CONFLICT);
         }
@@ -294,6 +336,7 @@ fn append(
     if !device.permissions.browse {
         return Err(Status::FORBIDDEN);
     }
+    let delivery = session.delivery(&access, q.to.as_deref(), None)?;
     let mut storage = s.storage.lock().unwrap();
     if length(&s.dir.join(&dest))?.is_some() || length(&path)?.unwrap_or(0) != q.offset {
         return Err(Status::CONFLICT);
@@ -316,11 +359,13 @@ fn append(
     file.sync_all().map_err(disk)?;
     drop(file);
     let group = Bundle {
+        delivery,
         sender: session.sender(),
         bundle: q.bundle.clone(),
         caption: q.caption.clone(),
     };
     publish(&path, &s.dir, &dest, Some(&group)).map_err(disk)?;
+    storage.track(&dest, expiry(&dest, Some(&group)));
     storage.pending -= q.total;
     s.revision.fetch_add(1, Ordering::Release);
     Ok(Status::CREATED)
@@ -329,9 +374,10 @@ fn append(
 pub async fn chunk(
     axum::Extension(session): axum::Extension<crate::Session>,
     State(s): State<Share>,
-    Query(q): Query<Transfer>,
+    Query(mut q): Query<Transfer>,
     body: axum::body::Body,
 ) -> Result<Status, Status> {
+    q.bind(&session)?;
     let data = axum::body::to_bytes(body, CHUNK as usize)
         .await
         .map_err(|_| Status::PAYLOAD_TOO_LARGE)?;
@@ -345,6 +391,7 @@ fn resumes_after_restart_without_duplication_or_overwriting() {
     let tmp = tempfile::tempdir().unwrap();
     let s = Share::new(tmp.path().into(), String::new(), String::new());
     let mut q = Transfer {
+        to: None,
         id: Uuid::new_v4().to_string(),
         name: "test.zip".into(),
         total: 6,
@@ -415,6 +462,7 @@ async fn partial_is_bound_to_the_original_name_and_length() {
     let tmp = tempfile::tempdir().unwrap();
     let s = Share::new(tmp.path().into(), String::new(), String::new());
     let mut q = Transfer {
+        to: None,
         id: Uuid::new_v4().to_string(),
         name: "first".into(),
         total: 6,
@@ -441,7 +489,9 @@ async fn partial_is_bound_to_the_original_name_and_length() {
     q.total = 6;
     fs::write(tmp.path().join(q.part_name()), b"oversize").unwrap();
     assert_eq!(
-        status(State(s), Query(q)).await.unwrap_err(),
+        status(crate::test_session(&s), State(s), Query(q))
+            .await
+            .unwrap_err(),
         Status::CONFLICT
     );
 }
@@ -452,6 +502,7 @@ async fn bundle_follows_file_through_recovery_and_cleanup() {
     let dir = tempfile::tempdir().unwrap();
     let s = Share::new(dir.path().into(), String::new(), String::new());
     let mut q = Transfer {
+        to: None,
         id: Uuid::new_v4().to_string(),
         name: "photo.jpg".into(),
         total: 3,
@@ -487,7 +538,7 @@ async fn bundle_follows_file_through_recovery_and_cleanup() {
     *s.storage.lock().unwrap() = Storage::load(dir.path()).unwrap();
     let listing = serde_json::to_value(&deleted.0).unwrap();
     let query = serde_json::from_value(listing).unwrap();
-    trash::restore(State(s.clone()), Query(query))
+    trash::restore(crate::test_session(&s), State(s.clone()), Query(query))
         .await
         .unwrap();
     check();

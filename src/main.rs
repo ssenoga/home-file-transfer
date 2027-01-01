@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod access;
+mod delivery;
 mod desktop;
 mod hosting;
 mod images;
@@ -29,6 +30,8 @@ use tokio::{fs, io::AsyncWriteExt};
 
 use uuid::Uuid;
 
+type Listing = Option<(u64, Vec<Item>)>;
+
 #[derive(Clone)]
 struct Share {
     dir: PathBuf,
@@ -36,7 +39,7 @@ struct Share {
     access: Arc<std::sync::Mutex<access::Access>>,
     revision: Arc<AtomicU64>,
     thumbnails: Arc<images::Thumbnails>,
-    listing: Arc<tokio::sync::Mutex<Option<(u64, axum::body::Bytes)>>>,
+    listing: Arc<tokio::sync::Mutex<Listing>>,
     storage: Arc<std::sync::Mutex<storage::Storage>>,
 }
 
@@ -194,6 +197,8 @@ struct Session {
     #[serde(skip)]
     id: String,
     browser: String,
+    address: String,
+    recipients: Vec<delivery::Recipient>,
     name: String,
     trusted: bool,
     pending: bool,
@@ -218,8 +223,10 @@ impl Session {
         }
         let returning = !device.online();
         device.seen = Some(std::time::Instant::now());
-        let session = Session {
+        let mut session = Session {
+            recipients: vec![],
             browser: id[..8].into(),
+            address: access::digest(&id),
             name: device.name.clone(),
             trusted: device.trusted,
             pending: device.pending,
@@ -228,6 +235,9 @@ impl Session {
             expires: device.expires,
             id,
         };
+        if path == "/api/session" {
+            session.recipients = session.recipients(access);
+        }
         if returning {
             access.record(format!("{} reconnected", session.sender()));
         }
@@ -292,14 +302,14 @@ fn expired(id: &str) -> bool {
 }
 
 fn is_note(id: &str) -> bool {
-    id.get(36..) == Some("-t") || deadline(id).is_some()
+    matches!(id.get(36..), Some("-t" | "-n")) || deadline(id).is_some()
 }
 
 fn valid(id: &str) -> bool {
     id.get(..36).is_some_and(|v| Uuid::try_parse(v).is_ok())
         && id.get(36..).is_some_and(|v| {
             is_note(id)
-                || (v.starts_with("-f-")
+                || ((v.starts_with("-f-") || v.starts_with("-p-"))
                     && v.len() > 3
                     && !v.contains(['/', '\\'])
                     && (!cfg!(windows)
@@ -323,7 +333,7 @@ async fn list(
     Extension(session): Extension<Session>,
     headers: HeaderMap,
 ) -> Result<Response, Status> {
-    storage::expire_notes(&s);
+    storage::expire_items(&s);
     let revision = s.revision.load(Ordering::Acquire).to_string();
     if headers
         .get("x-inbox-version")
@@ -331,48 +341,35 @@ async fn list(
     {
         return Ok(Status::NO_CONTENT.into_response());
     }
-    if !session.permissions.download {
-        let mut items = tokio::task::spawn_blocking(move || read_inbox(&s.dir))
-            .await
-            .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
-            .map_err(disk)?;
-        items.retain(|i| !expired(&i.id));
-        for item in &mut items {
-            item.hide_text();
-        }
-        return Ok(([("x-inbox-version", revision)], axum::Json(items)).into_response());
-    }
     let mut listing = s.listing.lock().await;
     let current = s.revision.load(Ordering::Acquire);
     if listing.as_ref().is_none_or(|(rev, _)| *rev != current) {
-        let bytes = tokio::task::spawn_blocking(move || -> io::Result<_> {
-            let mut items = read_inbox(&s.dir)?;
-            items.retain(|item| !expired(&item.id));
-            Ok(serde_json::to_vec(&items)?)
-        })
-        .await
-        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
-        .map_err(disk)?;
-        *listing = Some((current, bytes.into()));
+        let items = tokio::task::spawn_blocking(move || read_inbox(&s.dir))
+            .await
+            .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+            .map_err(disk)?;
+        *listing = Some((current, items));
     }
-    let (rev, data) = listing.as_ref().unwrap();
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/json".to_owned()),
-            (
-                header::HeaderName::from_static("x-inbox-version"),
-                rev.to_string(),
-            ),
-        ],
-        data.clone(),
-    )
-        .into_response())
+    let (rev, items) = listing.as_ref().unwrap();
+    let items: Vec<_> = items
+        .iter()
+        .filter(|i| session.visible(&i.id, i.group.as_ref()))
+        .cloned()
+        .map(|mut i| {
+            if !session.permissions.download {
+                i.hide_text();
+            }
+            i
+        })
+        .collect();
+    Ok(([("x-inbox-version", rev.to_string())], axum::Json(items)).into_response())
 }
 
 const NOTE_LIMIT: u64 = 1 << 20;
 const PREVIEW_BYTES: u64 = 320;
 
 async fn search_notes(
+    Extension(session): Extension<Session>,
     State(s): State<Share>,
     query: String,
 ) -> Result<axum::Json<Vec<String>>, Status> {
@@ -402,6 +399,12 @@ async fn search_notes(
         };
         // Short notes are already searched in full by the browser.
         if !meta.is_file() || meta.len() <= PREVIEW_BYTES {
+            continue;
+        }
+        if !session.visible(
+            &id,
+            storage::Bundle::load(&s.dir, &id).map_err(disk)?.as_ref(),
+        ) {
             continue;
         }
         let file = match fs::File::open(entry.path()).await {
@@ -467,7 +470,7 @@ fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<Item>> {
         };
         let group = storage::Bundle::load(dir, &id)?;
         items.push(Item {
-            expires: deadline(&id),
+            expires: storage::expiry(&id, group.as_ref()),
             group,
             id,
             size: meta.len(),
@@ -481,6 +484,7 @@ fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<Item>> {
 
 #[derive(Deserialize)]
 struct Upload {
+    to: Option<String>,
     hours: Option<u64>,
     name: Option<String>,
 }
@@ -535,7 +539,13 @@ async fn upload(
     {
         return Err(Status::BAD_REQUEST);
     }
+    let personal = q.to.is_some();
+    if personal {
+        session.delivery(&s.access.lock().unwrap(), q.to.as_deref(), q.hours)?;
+    }
     let (mut id, limit) = match q.name {
+        Some(name) if personal => (format!("{uid}-p-{name}"), 8_u64 << 30),
+        None if personal => (format!("{uid}-n"), NOTE_LIMIT),
         Some(name) => (format!("{uid}-f-{name}"), 8_u64 << 30),
         None => (format!("{uid}-t"), NOTE_LIMIT),
     };
@@ -567,13 +577,16 @@ async fn upload(
     session.uploader(&mut access)?;
     let mut store = s.storage.lock().unwrap();
     store.check_space(0)?;
-    if let Some(hours) = q.hours {
+    if let Some(hours) = q.hours
+        && !personal
+    {
         let hours = store
             .keep_days
             .map_or(hours, |days| hours.min(u64::from(days) * 24));
         id.push_str(&format!("-{}", trash::now() + hours * 3_600_000));
     }
     let group = storage::Bundle {
+        delivery: session.delivery(&access, q.to.as_deref(), q.hours)?,
         sender: session.sender(),
         ..Default::default()
     };
@@ -582,7 +595,7 @@ async fn upload(
         storage::Bundle::clear(&s.dir, &id);
         return Err(disk(e.error));
     }
-    store.track(&id);
+    store.track(&id, storage::expiry(&id, Some(&group)));
     reservation.bytes = 0;
     s.revision.fetch_add(1, Ordering::Release);
     Ok((Status::CREATED, uid.to_string()))
@@ -594,16 +607,12 @@ struct Key {
 }
 
 async fn download(
+    Extension(session): Extension<Session>,
     State(s): State<Share>,
     Query(q): Query<Key>,
     req: Request,
 ) -> Result<Response, Status> {
-    if !valid(&q.id) {
-        return Err(Status::BAD_REQUEST);
-    }
-    if expired(&q.id) {
-        return Err(Status::NOT_FOUND);
-    }
+    session.check_item(&s, &q.id)?;
     let path = s.dir.join(&q.id);
     let meta = fs::symlink_metadata(&path).await.map_err(disk)?;
     if !meta.is_file() {
@@ -735,6 +744,7 @@ async fn host(
             "/api/session",
             get(async |Extension(session): Extension<Session>| axum::Json(session)),
         )
+        .route("/api/confirm", post(delivery::confirm))
         .route("/api/pair", post(pair))
         .route("/api/remember", post(remember))
         .route("/api/logout", post(logout))
@@ -793,6 +803,7 @@ async fn inbox_round_trip() {
         State(s.clone()),
         test_session(&s),
         Query(Upload {
+            to: None,
             name: Some("report 📄.bin".into()),
             hours: None,
         }),
@@ -808,6 +819,7 @@ async fn inbox_round_trip() {
     let id = read_inbox(dir.path()).unwrap().pop().unwrap().id;
     assert!(id.starts_with(&uid));
     let partial = download(
+        test_session(&s),
         State(s.clone()),
         Query(Key { id: id.clone() }),
         Request::builder()
@@ -825,6 +837,7 @@ async fn inbox_round_trip() {
         &bytes[2..]
     );
     let file = download(
+        test_session(&s),
         State(s.clone()),
         Query(Key { id: id.clone() }),
         Request::new(Body::empty()),
@@ -845,6 +858,7 @@ async fn inbox_round_trip() {
         State(s.clone()),
         test_session(&s),
         Query(Upload {
+            to: None,
             name: None,
             hours: None,
         }),
@@ -901,6 +915,7 @@ async fn pending_upload_reserves_quota_until_cancelled() {
             State(s.clone()),
             test_session(&s),
             Query(Upload {
+                to: None,
                 name: None,
                 hours: None,
             }),
@@ -923,7 +938,7 @@ async fn search_long_notes_across_preview_boundary() {
         std::fs::write(dir.path().join(name), &text).unwrap();
     }
     assert_eq!(
-        search_notes(State(s.clone()), "ÉTÉ AT".into())
+        search_notes(test_session(&s), State(s.clone()), "ÉTÉ AT".into())
             .await
             .unwrap()
             .0,
@@ -933,7 +948,7 @@ async fn search_long_notes_across_preview_boundary() {
         .await
         .unwrap();
     assert!(
-        search_notes(State(s), "lake".into())
+        search_notes(test_session(&s), State(s), "lake".into())
             .await
             .unwrap()
             .is_empty()
@@ -949,6 +964,7 @@ async fn timed_notes_expire_after_restart_even_in_trash() {
             State(s.clone()),
             test_session(&s),
             Query(Upload {
+                to: None,
                 name: None,
                 hours: Some(hours),
             }),
@@ -986,6 +1002,7 @@ async fn timed_notes_expire_after_restart_even_in_trash() {
     assert_eq!(s.storage.lock().unwrap().used, 8);
     assert_eq!(
         download(
+            test_session(&s),
             State(s.clone()),
             Query(Key { id }),
             Request::new(Body::empty())
@@ -1053,6 +1070,7 @@ async fn guest_is_upload_only_and_shares_one_allowance_across_requests() {
             State(s.clone()),
             Extension(session.clone()),
             Query(Upload {
+                to: None,
                 name: Some("gift.txt".into()),
                 hours: None,
             }),

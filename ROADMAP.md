@@ -1,6 +1,6 @@
 # HomeDrop release milestones
 
-[HomeDrop](README.md) is at v0.6.0. The v0.7.0 through v0.9.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
+[HomeDrop](README.md) is at v0.6.0. The v0.7.0 through v1.0.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
 
 ## v0.7.0 — Everyday sharing
 
@@ -37,9 +37,9 @@ Let hosts control who can join and what each device can do. Give guests a way to
 
 Send to a paired device or everyone, track delivery and simplify first-time pairing.
 
-- [ ] Enforce recipient access on the host. Define who can read stored copies and when queued transfers expire before enabling offline delivery.
-- [ ] Show delivery confirmations and transfer history with sender, recipient, speed, time remaining and retry controls. Distinguish an upload to the host from receipt by a device.
-- [ ] Guide users through certificate verification when connecting for the first time.
+- [x] Enforce recipient access on the host. Limit personal copies to the sender and recipient and expire them within 24 hours, including offline transfers.
+- [x] Show delivery confirmations and transfer history with sender, recipient, speed, time remaining and retry controls. Distinguish an upload to the host from receipt by a device.
+- [x] Guide users through certificate verification when connecting for the first time.
 
 ## v1.1.0 — Media previews
 

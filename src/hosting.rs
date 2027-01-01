@@ -78,7 +78,7 @@ pub fn schedule(s: &Share) -> io::Result<()> {
     let pending = s.clone();
     tokio::spawn(async move {
         loop {
-            crate::storage::expire_notes(&pending);
+            crate::storage::expire_items(&pending);
             crate::trash::expire(&pending);
             tokio::time::sleep(Duration::from_secs(60)).await;
         }

@@ -65,7 +65,7 @@ For terminal hosting on Linux and macOS, use `cargo run --locked` or the install
 
 ### Pair with a camera
 
-Select **Pair a device** in a browser with full access. Scan the QR code on another device and verify the certificate as above. Each QR works once for two minutes. Generating another invalidates the previous one. Closing the dialog hides the code but does not revoke it. If scanning fails, use the address and access code.
+Select **Pair a device** in a browser with full access. Scan the QR code on another device and verify the certificate as above. On the development branch, choose **Join verified host** only after the fingerprints match. Each QR works once for two minutes. Generating another invalidates the previous one. Closing the dialog hides the code but does not revoke it. If scanning fails, use the address and access code.
 
 ## Remember or revoke a browser
 
@@ -90,6 +90,18 @@ Under **Manage devices → Upload-only guest QR**, set a total allowance in MiB 
 
 The [guest upload page](docs/guest-upload.png) shows the remaining allowance and deadline. Guests cannot browse the inbox, retrieve uploads, delete items, remember a session or pair another browser. Restarting the host ends guest access. Completed uploads stay in the inbox.
 
+### Personal delivery on the development branch
+
+Choose **Send to** in Quick share before sending a file, folder, photo or note. **Everyone** is the default shared inbox. For a personal transfer, choose an approved browser with Browse and Download permissions. Check its eight-character ID with the recipient, especially when two names match. Guests can upload to Everyone only.
+
+Only the sending and receiving browser sessions can access a personal copy through HomeDrop, including in search, previews and Recently deleted. Their host permissions still apply. The host stores the content locally and can read it on disk. Personal delivery does not provide end-to-end encryption.
+
+- **Offline recipients** can return in the same session. Remember both browsers before restarting the host. A new login with the same name cannot retrieve the old transfer. Personal copies expire within 24 hours of upload, including after confirmation or restore. A one-hour note expires sooner. Revoking a session blocks its access immediately.
+- **Transfer history** beside storage usage shows active uploads and items still in your inbox. Resumable file uploads show speed and estimated time remaining after a block completes. Select **Resume** or **Retry** after an interruption. Across reloads, choose the same recipient and reselect the same file in the original browser session.
+- **On host** means the host has stored the copy. Once the recipient has received the item, they can open its status and choose **Confirm receipt**. The sender sees the confirmation time. This is a manual acknowledgment. HomeDrop cannot verify that a file was saved to disk.
+
+[View a sample transfer history](docs/personal-delivery.png)
+
 ## Optional startup and alerts
 
 - **Start hosting at login** — Check **Open HomeDrop and host this inbox at login** in the desktop window. This applies to your user account. Enable it only on a computer that stays on trusted networks. Uncheck it before moving or uninstalling HomeDrop. If the network is unavailable at login, connect and choose **Start an inbox**.
@@ -103,7 +115,7 @@ Both features start off. Startup uses your desktop session, so you do not need t
 
 Quick share stays visible beside the inbox as you scroll on desktop. On smaller screens it scrolls with the page.
 
-- **Open Notes** for shared clipboard history. Only text and links someone sends to the inbox appear here. Choose **Paste** to review clipboard text, then **Send text** to share it with everyone connected. Search, copy or pin entries from Notes.
+- **Open Notes** for shared clipboard history. Only text and links someone sends to the inbox appear here. Choose **Paste** to review clipboard text, then **Send text** to share it with the selected destination. Search, copy or pin entries from Notes.
 - **Delete after** applies to the next text you send. Choose one hour, one day or one week. The selector resets to **Host default** after sending. With the default, only the host's optional cleanup schedule applies. A shorter host limit takes precedence.
 - **Search full notes** in All or Notes. Filenames and previews filter immediately. After a short pause, the host checks longer notes and returns matching IDs. Open a note to jump to the first highlighted match. Search skips file contents and Recently deleted. If the host search fails, you can still search filenames and previews.
 - **Pin a file, link or note** with the pushpin beside its actions. Select it again to unpin. Pins appear first in this browser profile at the same host address, including in search results. Pinning a file inside a bundle moves the bundle up and puts that file first inside it. Pins do not prevent deletion or scheduled cleanup.

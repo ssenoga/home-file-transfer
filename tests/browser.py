@@ -9,7 +9,7 @@ import platform
 import ssl
 import subprocess
 import tempfile
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from zipfile import ZipFile
 
 from playwright.sync_api import sync_playwright
@@ -369,6 +369,61 @@ def check_clipboard(sender, receiver):
     assert row.locator(".expires").get_attribute("title") == deadline
 
 
+def check_delivery(sender, receiver, other, url, png):
+    headers = {"X-Share": "1"}
+    target = receiver.request.get(url + "/api/session").json()["address"]
+    sender.reload(wait_until="networkidle")
+    sender.select_option("#recipient", target)
+    sender.fill("textarea", "Secret " + "x" * 400 + " private needle")
+    sender.click("#send")
+    sender.wait_for_selector("article .delivery")
+    def interrupt(route):
+        if route.request.method == "POST":
+            assert parse_qs(urlsplit(route.request.url).query)["to"] == [target]
+            return route.abort()
+        route.continue_()
+
+    sender.route("**/api/transfer?*", interrupt)
+    sender.set_input_files("#files", {"name": "personal.png", "mimeType": "image/png", "buffer": png})
+    sender.wait_for_selector("#resume")
+    sender.unroute("**/api/transfer?*", interrupt)
+    sender.select_option("#recipient", "")
+    sender.click("#open-history")
+    sender.click("#retry-transfer")
+    sender.locator("article .delivery").nth(1).wait_for()
+    assert sender.input_value("#recipient") == target
+    receiver.reload(wait_until="networkidle")
+    receiver.wait_for_selector("article .delivery")
+    items = [i for i in receiver.request.get(url + "/api").json() if i.get("delivery")]
+    assert len(items) == 2 and all(i["delivery"]["received"] is None for i in items)
+    assert not any(i.get("delivery") for i in other.request.get(url + "/api").json())
+    for item in items:
+        suffix = "?" + urlencode({"id": item["id"]})
+        assert receiver.request.get(url + "/api/item" + suffix).ok
+        assert other.request.get(url + "/api/item" + suffix).status == 404
+        assert other.request.delete(url + "/api/item" + suffix, headers=headers).status == 404
+        assert sender.request.post(url + "/api/confirm" + suffix, headers=headers).status == 404
+        if item["preview"] is None:
+            assert receiver.request.get(url + "/api/image" + suffix).ok
+            assert other.request.get(url + "/api/image" + suffix).status == 404
+    for page, count in [(receiver, 1), (other, 0)]:
+        hits = page.request.post(url + "/api/search", data="private needle", headers=headers)
+        assert len(hits.json()) == count
+    receiver.click("#open-history")
+    receiver.locator("#transfers button").first.click()
+    receiver.wait_for_selector("#transfers span:text('Receipt confirmed')")
+    sender.click("#open-history")
+    sender.wait_for_selector("#transfers span:text('Receipt confirmed')")
+    removed = receiver.request.delete(url + "/api/item" + suffix, headers=headers).json()
+    key = removed["key"]
+    assert all(i["key"] != key for i in other.request.get(url + "/api/trash").json()["items"])
+    restore = url + "/api/trash?" + urlencode({"key": key})
+    assert other.request.post(restore, headers=headers).status == 404
+    assert other.request.delete(restore, headers=headers).status == 404
+    assert sender.request.post(restore, headers=headers).ok
+    assert other.request.get(url + "/api/item" + suffix).status == 404
+
+
 def run(server, home, loopback):
     lines = server.stdout
     assert next(lines).startswith("Cleanup enabled.")
@@ -396,6 +451,12 @@ def run(server, home, loopback):
             page.wait_for_selector("main")
             return page
 
+        invite = browser.new_page(ignore_https_errors=True)
+        invite.goto(url + "/#pair=invalid", wait_until="networkidle")
+        assert invite.is_visible("text=Join verified host")
+        assert "SHA-256" in invite.inner_text("form")
+        assert "#" not in invite.url
+        invite.close()
         page = connect()
         check_resume(page, home)
         png = check_inbox(page, url)
@@ -407,6 +468,7 @@ def run(server, home, loopback):
         check_pins(page, phone)
         check_clipboard(phone, page)
         check_full_notes(page, url)
+        check_delivery(page, phone, connect(), url, png)
         browser.close()
 
 
