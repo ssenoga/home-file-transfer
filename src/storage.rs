@@ -3,7 +3,7 @@ use axum::{
     Json,
     extract::{Query, State},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Write},
@@ -80,6 +80,13 @@ impl Storage {
             return Err(io::ErrorKind::NotFound.into());
         }
         fs::remove_file(path)?;
+        if let Some(id) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|id| valid(id))
+        {
+            Bundle::clear(path.parent().unwrap(), id);
+        }
         self.used = self.used.saturating_sub(meta.len());
         if path
             .file_name()
@@ -108,6 +115,54 @@ impl Storage {
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Bundle {
+    pub bundle: String,
+    pub caption: String,
+}
+
+impl Bundle {
+    fn name(id: &str) -> String {
+        format!("bundle-{}.json", access::digest(id))
+    }
+
+    pub fn load(dir: &Path, id: &str) -> io::Result<Option<Self>> {
+        if id.len() == 38 {
+            return Ok(None);
+        }
+        match fs::read(dir.join(Self::name(id))) {
+            Ok(data) => Ok(Some(serde_json::from_slice(&data)?)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn clear(dir: &Path, id: &str) {
+        if let Err(e) = fs::remove_file(dir.join(Self::name(id)))
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!("Could not remove bundle metadata: {e}");
+        }
+    }
+}
+
+// Write the caption before publishing the file, including on restore.
+pub fn publish(source: &Path, dir: &Path, id: &str, group: Option<&Bundle>) -> io::Result<()> {
+    if let Some(group) = group {
+        access::replace(dir, &Bundle::name(id), &serde_json::to_vec(group)?)?;
+    }
+    if let Err(e) = fs::rename(source, dir.join(id)) {
+        if group.is_some() {
+            Bundle::clear(dir, id);
+        }
+        return Err(e);
+    }
+    if group.is_some() && source.parent() != Some(dir) {
+        Bundle::clear(source.parent().unwrap(), id);
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 pub struct Transfer {
     pub id: String,
@@ -115,6 +170,9 @@ pub struct Transfer {
     pub total: u64,
     #[serde(default)]
     pub offset: u64,
+    pub bundle: Option<String>,
+    #[serde(default)]
+    pub caption: String,
 }
 
 impl Transfer {
@@ -127,6 +185,16 @@ impl Transfer {
     fn destination(&self) -> Result<String, Status> {
         let name = format!("{}-f-{}", self.id, self.name);
         if self.id.len() != 36 || !valid(&name) || name.len() > 255 {
+            return Err(Status::BAD_REQUEST);
+        }
+        if self
+            .bundle
+            .as_ref()
+            .is_some_and(|id| id.len() != 36 || Uuid::try_parse(id).is_err())
+            || self.bundle.is_none() && !self.caption.is_empty()
+            || self.caption.chars().count() > 120
+            || self.caption.chars().any(char::is_control)
+        {
             return Err(Status::BAD_REQUEST);
         }
         if self.total > 8 * GIB {
@@ -165,7 +233,7 @@ pub async fn status(
 }
 
 pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
-    let dest = s.dir.join(q.destination()?);
+    let dest = q.destination()?;
     let path = s.dir.join(q.part_name());
     let len = data.len() as u64;
     if len > CHUNK
@@ -176,7 +244,7 @@ pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
         return Err(Status::BAD_REQUEST);
     }
     let mut storage = s.storage.lock().unwrap();
-    if length(&dest)?.is_some() || length(&path)?.unwrap_or(0) != q.offset {
+    if length(&s.dir.join(&dest))?.is_some() || length(&path)?.unwrap_or(0) != q.offset {
         return Err(Status::CONFLICT);
     }
     storage.check_space(q.total - q.offset)?;
@@ -196,7 +264,11 @@ pub fn append(s: &Share, q: &Transfer, data: &[u8]) -> Result<Status, Status> {
     }
     file.sync_all().map_err(disk)?;
     drop(file);
-    fs::rename(path, dest).map_err(disk)?;
+    let group = q.bundle.as_ref().map(|bundle| Bundle {
+        bundle: bundle.clone(),
+        caption: q.caption.clone(),
+    });
+    publish(&path, &s.dir, &dest, group.as_ref()).map_err(disk)?;
     storage.pending -= q.total;
     s.revision.fetch_add(1, Ordering::Release);
     Ok(Status::CREATED)
@@ -224,6 +296,8 @@ fn resumes_after_restart_without_duplication_or_overwriting() {
         name: "test.zip".into(),
         total: 6,
         offset: 0,
+        bundle: None,
+        caption: String::new(),
     };
     assert_eq!(append(&s, &q, b"123"), Ok(Status::NO_CONTENT));
     assert_eq!(append(&s, &q, b"123"), Err(Status::CONFLICT));
@@ -274,6 +348,8 @@ async fn partial_is_bound_to_the_original_name_and_length() {
         name: "first".into(),
         total: 6,
         offset: 0,
+        bundle: None,
+        caption: String::new(),
     };
     assert_eq!(append(&s, &q, b"abc"), Ok(Status::NO_CONTENT));
     q.offset = 3;
@@ -288,4 +364,47 @@ async fn partial_is_bound_to_the_original_name_and_length() {
         status(State(s), Query(q)).await.unwrap_err(),
         Status::CONFLICT
     );
+}
+
+#[tokio::test]
+async fn bundle_follows_file_through_recovery_and_cleanup() {
+    use crate::{Key, read_inbox, trash};
+    let dir = tempfile::tempdir().unwrap();
+    let s = Share::new(dir.path().into(), String::new(), String::new());
+    let mut q = Transfer {
+        id: Uuid::new_v4().to_string(),
+        name: "photo.jpg".into(),
+        total: 3,
+        offset: 0,
+        bundle: Some("../invalid".into()),
+        caption: "Holiday 🏝".into(),
+    };
+    assert_eq!(append(&s, &q, b"abc"), Err(Status::BAD_REQUEST));
+    q.bundle = Some(Uuid::new_v4().to_string());
+    assert_eq!(append(&s, &q, b"abc"), Ok(Status::CREATED));
+    let id = q.destination().unwrap();
+    let check = || {
+        let items = read_inbox(dir.path()).unwrap();
+        assert_eq!(items.len(), 1);
+        let group = items[0].group.as_ref().unwrap();
+        assert_eq!(Some(&group.bundle), q.bundle.as_ref());
+        assert_eq!(group.caption, q.caption);
+    };
+    check();
+    let deleted = trash::remove(State(s.clone()), Query(Key { id: id.clone() }))
+        .await
+        .unwrap();
+    *s.storage.lock().unwrap() = Storage::load(dir.path()).unwrap();
+    let listing = serde_json::to_value(&deleted.0).unwrap();
+    let query = serde_json::from_value(listing).unwrap();
+    trash::restore(State(s.clone()), Query(query))
+        .await
+        .unwrap();
+    check();
+    s.storage
+        .lock()
+        .unwrap()
+        .remove(&dir.path().join(id))
+        .unwrap();
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }

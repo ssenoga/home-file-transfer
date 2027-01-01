@@ -1,4 +1,8 @@
-use crate::{Item, Key, Share, Status, disk, note_preview, read_inbox, storage::Storage, valid};
+use crate::{
+    Item, Key, Share, Status, disk, note_preview, read_inbox,
+    storage::{self, Storage},
+    valid,
+};
 use axum::{
     Json,
     extract::{Query, State},
@@ -104,16 +108,18 @@ pub async fn remove(
         return Err(Status::NOT_FOUND);
     }
     let time = now();
+    let group = storage::Bundle::load(&s.dir, &id).map_err(disk)?;
     let preview = note_preview(&path, &id).map_err(disk)?;
     // Keep the original filename intact even when it already occupies all 255 bytes.
     let key = format!("trash-{time}-{}", Uuid::new_v4());
     let folder = s.dir.join(&key);
     fs::create_dir(&folder).map_err(disk)?;
-    if let Err(e) = fs::rename(path, folder.join(&id)) {
+    if let Err(e) = storage::publish(&path, &folder, &id, group.as_ref()) {
         let _ = fs::remove_dir(folder);
         return Err(disk(e));
     }
     let item = Item {
+        group,
         id,
         time,
         size: meta.len(),
@@ -139,7 +145,13 @@ pub async fn restore(State(s): State<Share>, Query(q): Query<Selection>) -> Resu
         Err(e) => return Err(disk(e)),
         Ok(_) => return Err(Status::CONFLICT),
     }
-    fs::rename(folder.join(&item.id), dest).map_err(disk)?;
+    storage::publish(
+        &folder.join(&item.id),
+        &s.dir,
+        &item.id,
+        item.group.as_ref(),
+    )
+    .map_err(disk)?;
     store.trash.items.remove(&q.key);
     let _ = fs::remove_dir(folder);
     s.revision.fetch_add(1, Ordering::Release);

@@ -239,6 +239,46 @@ def check_trash(page, png):
     assert not remove.count()
 
 
+def check_bundle(sender, receiver):
+    parts = {"packing.txt": b"Boots", "route.txt": b"Trailhead"}
+    def interrupt_second(route):
+        query = parse_qs(urlsplit(route.request.url).query)
+        if route.request.method == "POST" and query["name"] == ["route.txt"]:
+            return route.abort()
+        route.continue_()
+
+    sender.route("**/api/transfer?*", interrupt_second)
+    sender.set_input_files("#files", [
+        {"name": name, "mimeType": "text/plain", "buffer": body}
+        for name, body in parts.items()
+    ])
+    sender.fill("#caption", "Weekend hike")
+    sender.click("#send-bundle")
+    sender.wait_for_selector("#resume")
+    sender.unroute("**/api/transfer?*", interrupt_second)
+    sender.click("#resume")
+    sender.wait_for_selector(".bundle summary:has-text('Weekend hike')")
+
+    receiver.reload()
+    bundle = receiver.locator(".bundle:has-text('Weekend hike')")
+    summary = bundle.locator("summary")
+    summary.wait_for()
+    assert bundle.get_attribute("open") is None
+    summary.click()
+    bundle.locator("article").nth(1).wait_for()
+    assert bundle.locator("article:visible").count() == 2
+    with receiver.expect_download() as download:
+        bundle.locator(".download-all").click()
+    with ZipFile(download.value.path()) as archive:
+        assert sorted(archive.namelist()) == sorted(parts)
+        for name, body in parts.items():
+            assert archive.read(name) == body
+
+    receiver.fill('[type="search"]', "packing.txt")
+    receiver.wait_for_selector('[aria-label="Download packing.txt"]')
+    assert receiver.locator("article:visible").count() == 1
+
+
 def run(server, home, loopback):
     lines = server.stdout
     if not next(lines).startswith("Verify "):
@@ -271,6 +311,7 @@ def run(server, home, loopback):
         check_camera(phone, page, png)
         check_background_arrival(page, phone, url)
         check_trash(page, png)
+        check_bundle(page, phone)
         browser.close()
 
 

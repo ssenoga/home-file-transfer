@@ -186,6 +186,8 @@ struct Item {
     size: u64,
     time: u64,
     preview: Option<String>,
+    #[serde(flatten)]
+    group: Option<storage::Bundle>,
 }
 
 fn valid(id: &str) -> bool {
@@ -284,7 +286,9 @@ fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<Item>> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             result => result?,
         };
+        let group = storage::Bundle::load(dir, &id)?;
         items.push(Item {
+            group,
             id,
             size: meta.len(),
             time,

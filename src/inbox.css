@@ -87,7 +87,18 @@ textarea{width:100%;resize:vertical;min-height:118px;margin:8px 0;line-height:1.
 .switch button[aria-pressed=true]{background:white;color:var(--blue);box-shadow:0 1px 4px #27477519}
 .switch svg{width:17px;height:17px}
 #items{display:grid;gap:16px}
-.grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid,.grid .bundle-files{grid-template-columns:repeat(3,minmax(0,1fr))}
+#caption{width:100%;font-size:16px;margin:16px 0}
+.bundle{grid-column:1/-1;min-width:0;border-radius:15px;background:white;border:1px solid var(--line)}
+.bundle summary{width:100%;border:0;padding:13px;gap:12px;display:flex}
+.bundle summary>.icon,.download-all{color:var(--blue)}
+.bundle summary:after{content:"";width:8px;height:8px;transform:rotate(45deg);border:solid var(--muted);border-width:0 2px 2px 0;margin:0 6px 3px}
+.bundle[open] summary:after{transform:rotate(225deg);margin-bottom:-3px}
+.bundle[open] strong{white-space:normal;overflow-wrap:anywhere}
+.bundle-files{display:grid;padding:10px;gap:10px}
+.list .bundle-files{gap:0;padding:0}
+.bundle>small{display:block;margin:0 12px}
+.download-all{background:var(--pale);margin:0 12px 6px}
 article{background:white;border:1px solid var(--line);border-radius:15px;overflow:hidden;min-width:0;position:relative}
 article:hover,article:focus-within{border-color:#adbef2;box-shadow:0 5px 16px #25386909}
 .cover{position:relative;display:flex;width:100%;border-radius:0;align-items:center;justify-content:center;padding:0;background:#eef2fb;color:#6378ae}
@@ -167,7 +178,7 @@ main:has(#removed:not([hidden])) #arrived{bottom:100px}
 #preview-download{margin-left:auto}
 #gallery-controls{gap:8px}
 #gallery-controls button{background:#eef3ff;color:var(--blue)}
-@media(max-width:1180px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1180px){.grid,.grid .bundle-files{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:960px){.wrap{width:94%}main{gap:19px;grid-template-columns:265px minmax(0,1fr)}#composer{padding:15px}.heading h2{font-size:25px}.tools{gap:8px}#kind{gap:16px}.info{padding:10px 6px 10px 11px;gap:1px}.actions>*{min-width:31px;padding:5px}}
 @media(max-width:800px){
 main{display:flex;flex-direction:column;align-items:stretch;padding:20px 0 40px}.wrap{width:92%}.top{height:65px;gap:14px}

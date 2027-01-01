@@ -74,6 +74,12 @@
 <a class="primary" id="preview-download"><svg class="icon"><use href="#i-download"/></svg>Download</a>
 </div>
 </dialog>
+<dialog id="bundle-dialog" aria-labelledby="bundle-title">
+<h2 id="bundle-title"></h2>
+<input id="caption" maxlength="120" aria-label="Optional caption" placeholder="Optional caption" autofocus>
+<button id="cancel-bundle">Cancel</button>
+<button id="send-bundle" class="primary">Send files</button>
+</dialog>
 <dialog id="screenshot" aria-labelledby="shot-title">
 <h2 id="shot-title">Share this image?</h2>
 <img alt="Image preview">
@@ -163,6 +169,8 @@ function signedOut(discard=false){
  zipRequest?.abort()
  selection(false)
  if(screenshot.open)screenshot.close()
+ if(bundleDialog.open)bundleDialog.close()
+ retryBundle=null
  sent.clear()
  paused=true
  retryBatch=[]
@@ -265,6 +273,42 @@ $('#logout').onclick=async()=>{
 const itemsBox=$('#items'),sort=$('#sort'),options=$('#options')
 const pageSize=24
 let allItems=[],matched=[],page=0,selected='all'
+function grouped(items){
+ const groups=new Map()
+ for(const item of items){
+  const key=item.bundle||item.id
+  if(!groups.has(key))groups.set(key,[])
+  groups.get(key).push(item)
+ }
+ return [...groups.values()].map(group=>group.length===1?group[0]:group)
+}
+function bundleCard(group,open){
+ const card=element('details',''),summary=element('summary',''),data=element('span','')
+ const {bundle,caption,time}=group[0],size=totalSize(group)
+ card.className='bundle'
+ card.dataset.bundle=bundle
+ card.open=open
+ data.className='data'
+ data.append(element('strong',caption||'Shared files'),element('small',group.length+' files · '+sizeLabel(size)+' · '+dateFormat.format(time)))
+ card.classList.toggle('fresh',group.some(item=>freshIds.has(item.id)))
+ summary.append(icon('folder'),data)
+ const downloadAll=element('button','Download all')
+ downloadAll.className='download-all'
+ downloadAll.classList.toggle('oversized',size>zipLimit)
+ downloadAll.disabled=!!zipRequest||size>zipLimit
+ downloadAll.onclick=()=>downloadFiles(group,downloadAll)
+ const status=element('small',size>zipLimit?'Over 256 MiB. Download files individually.':'')
+ status.setAttribute('role','status')
+ const contents=element('div','')
+ contents.className='bundle-files'
+ card.append(summary,downloadAll,status,contents)
+ function populate(){
+  if(card.open&&!contents.childElementCount)contents.append(...group.map(row))
+ }
+ card.ontoggle=populate
+ if(open)populate()
+ return card
+}
 function render(){
  const query=search.value.trim().toLowerCase()
  matched=allItems.filter(item=>
@@ -273,7 +317,8 @@ function render(){
  if(sort.value==='old')matched.reverse()
  if(sort.value==='size')matched.sort((a,b)=>b.size-a.size)
  if(sort.value==='name')matched.sort((a,b)=>a.name.localeCompare(b.name))
- const pages=Math.ceil(matched.length/pageSize)
+ const cards=!query&&selected==='all'&&sort.value==='new'?grouped(matched):matched
+ const pages=Math.ceil(cards.length/pageSize)
  page=Math.max(0,Math.min(page,pages-1))
  $('#count').textContent=matched.length.toLocaleString()
  $('#pages').hidden=pages<=1
@@ -285,7 +330,9 @@ function render(){
  $('#empty p').textContent=allItems.length?'Try a different name or filter.':'Send a file or note from any connected device.'
  $('#clear').hidden=!allItems.length
  const previous=new Map([...itemsBox.children].map(el=>[el.dataset.id,el]))
- itemsBox.replaceChildren(...matched.slice(page*pageSize,(page+1)*pageSize).map(item=>previous.get(item.id)||row(item)))
+ const expanded=new Set([...itemsBox.querySelectorAll('.bundle[open]')].map(card=>card.dataset.bundle))
+ itemsBox.replaceChildren(...cards.slice(page*pageSize,(page+1)*pageSize).map(item=>
+  Array.isArray(item)?bundleCard(item,expanded.has(item[0].bundle)):previous.get(item.id)||row(item)))
  if(preview.open)updateGallery()
 }
 function filter(){
@@ -304,7 +351,7 @@ function turn(delta){
  page+=delta
  render()
  $('#inbox').scrollIntoView()
- itemsBox.querySelector('button,a')?.focus({preventScroll:true})
+ itemsBox.querySelector('summary,button,a')?.focus({preventScroll:true})
 }
 $('#prev-page').onclick=()=>turn(-1)
 $('#next-page').onclick=()=>turn(1)
@@ -339,7 +386,7 @@ async function request(url,method='GET',body,code='1',signal){
 }
 const CHUNK=4*1024*1024
 const folder=$('#folder')
-let paused=false,retryBatch=[]
+let paused=false,retryBatch=[],retryBundle=null
 function sizeLabel(bytes){
  const unit=bytes>=1024**3?3:bytes>=1024**2?2:bytes>=1024?1:0
  return (bytes/1024**unit).toLocaleString(undefined,{maximumFractionDigits:2})+' '+['B','KiB','MiB','GiB'][unit]
@@ -388,6 +435,8 @@ function reviewImage(file){
 $('#cancel-shot').onclick=()=>screenshot.close()
 
 const chosen=new Map(),batch=$('#batch'),zipButton=$('#download-zip'),selectFiles=$('#select-files')
+const zipLimit=256*1024**2
+const totalSize=files=>files.reduce((n,item)=>n+item.size,0)
 let zipRequest,removedCount=0
 function selection(active){
  if(!active){
@@ -402,8 +451,8 @@ function selection(active){
  selectionSummary()
 }
 function selectionSummary(){
- const size=[...chosen.values()].reduce((n,item)=>n+item.size,0)
- const large=size>256*1024**2
+ const size=totalSize([...chosen.values()])
+ const large=size>zipLimit
  const removed=removedCount?' · '+removedCount+' removed from inbox':''
  $('#selection-size').textContent=chosen.size+' selected · '+sizeLabel(size)+removed+(large?' · Choose up to 256 MiB':'')
  zipButton.disabled=!chosen.size||large||!!zipRequest
@@ -422,13 +471,18 @@ async function* entries(files,signal){
   yield {name,input:response.body,size:item.size,lastModified:item.time}
  }
 }
-zipButton.onclick=async()=>{
- const files=[...chosen.values()]
- for(const box of itemsBox.querySelectorAll('.pick'))box.disabled=true
+zipButton.onclick=()=>downloadFiles([...chosen.values()],zipButton)
+async function downloadFiles(files,button){
+ if(zipRequest||!files.length||totalSize(files)>zipLimit)return
+ const selectionZip=button===zipButton
+ const status=selectionZip?$('#selection-size'):button.nextElementSibling
+ if(!selectionZip)status.textContent=''
+ const text=button.textContent
+ for(const box of itemsBox.querySelectorAll('.pick,.download-all:not(.oversized)'))box.disabled=true
  zipRequest=new AbortController()
  const {signal}=zipRequest
- zipButton.disabled=selectFiles.disabled=$('#clear-selection').disabled=true
- zipButton.textContent='Preparing…'
+ button.disabled=zipButton.disabled=selectFiles.disabled=$('#clear-selection').disabled=true
+ button.textContent='Preparing…'
  try{
   const {downloadZip}=await import('/client-zip.js')
   const blob=await downloadZip(entries(files,signal)).blob()
@@ -438,15 +492,15 @@ zipButton.onclick=async()=>{
   link.href=URL.createObjectURL(blob)
   link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),60000)
-  selection(false)
+  if(selectionZip)selection(false)
  }catch(e){
-  if(!signal.aborted)$('#selection-size').textContent='ZIP failed. '+e.message
+  if(!signal.aborted)status.textContent='ZIP failed. '+e.message
  }finally{
-  for(const box of itemsBox.querySelectorAll('.pick'))box.disabled=false
+  for(const box of itemsBox.querySelectorAll('.pick,.download-all:not(.oversized)'))box.disabled=false
   zipRequest=null
-  zipButton.textContent='Download ZIP'
-  selectFiles.disabled=$('#clear-selection').disabled=false
-  zipButton.disabled=!chosen.size
+  button.textContent=text
+  button.disabled=selectFiles.disabled=$('#clear-selection').disabled=false
+  zipButton.disabled=!chosen.size||totalSize([...chosen.values()])>zipLimit
  }
 }
 async function folderArchive(selected){
@@ -487,7 +541,7 @@ async function hash(bytes){
  const digest=await crypto.subtle.digest('SHA-256',bytes)
  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
 }
-async function transfer(file,label){
+async function transfer(file,label,bundle){
  if(file.size>8*1024**3)throw Error('Files and folder archives must each fit within 8 GiB.')
  progress.hidden=false
  progress.max=file.size||1
@@ -508,7 +562,7 @@ async function transfer(file,label){
   localStorage.setItem(key,JSON.stringify({id,time:Date.now()}))
  }catch{}
  uploadIds.set(key,id)
- const url='/api/transfer?'+new URLSearchParams({id,name:file.name,total:file.size})
+ const url='/api/transfer?'+new URLSearchParams({id,name:file.name,total:file.size,...bundle})
  const [offset,complete]=await (await request(url)).json()
  if(!complete){
   let pos=0
@@ -865,10 +919,28 @@ dialog.onclose=()=>{
  URL.revokeObjectURL(qr.src)
  qr.removeAttribute('src')
 }
-async function send(batch){
+const bundleDialog=$('#bundle-dialog'),caption=$('#caption')
+$('#cancel-bundle').onclick=()=>bundleDialog.close()
+bundleDialog.onclose=()=>{
+ if(bundleDialog.open)return
+ caption.value=files.value=''
+ $('#send-bundle').onclick=null
+}
+async function send(batch,bundle=null){
  if(drop.disabled||!batch.length)return
+ if(batch.length>1&&!bundle){
+  $('#bundle-title').textContent='Share '+batch.length+' files?'
+  $('#send-bundle').onclick=()=>{
+   const info={bundle:crypto.randomUUID(),caption:caption.value.trim()}
+   bundleDialog.close()
+   send(batch,info)
+  }
+  bundleDialog.showModal()
+  return
+ }
  paused=false
  retryBatch=batch
+ retryBundle=bundle
  $('#resume').hidden=true
  $('#pause').hidden=batch[0]===note
  drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=true
@@ -876,7 +948,7 @@ async function send(batch){
   msg.className=''
   for(const [i,file] of batch.entries()){
    if(file!==note){
-    sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name))
+    sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name,bundle))
    }else{
     msg.textContent='Sending text…'
     sent.add(await (await request('/api','POST',note.value)).text())
@@ -885,6 +957,7 @@ async function send(batch){
    retryBatch=batch.slice(i+1)
   }
   msg.textContent=''
+  retryBundle=null
  }catch(e){
   showError(e)
   $('#resume').hidden=main.hidden||!retryBatch[0]||retryBatch[0]===note
@@ -896,7 +969,7 @@ async function send(batch){
  }
 }
 $('#pause').onclick=()=>{paused=true;msg.textContent='Pausing after this block…'}
-$('#resume').onclick=()=>send(retryBatch)
+$('#resume').onclick=()=>send(retryBatch,retryBundle)
 $('#chooseFolder').hidden=!('webkitdirectory' in folder)
 $('#chooseFolder').onclick=()=>folder.click()
 folder.onchange=async()=>{
