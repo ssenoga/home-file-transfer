@@ -69,7 +69,7 @@
 </dialog>
 <dialog id="screenshot" aria-labelledby="shot-title">
 <h2 id="shot-title">Share this image?</h2>
-<img alt="Pasted image preview">
+<img alt="Image preview">
 <p id="shot-size"></p>
 <button id="cancel-shot" autofocus>Cancel</button>
 <button id="send-shot" class="primary">Send image</button>
@@ -89,11 +89,13 @@
 </svg>
 <strong>Drop files or paste an image</strong><span>or choose from your device</span>
 </button>
+<button id="take-photo" aria-label="Take photo" title="Take photo"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg><span>Take photo</span></button>
 <div class="file-actions">
 <button class="primary" id="choose-files">Choose files</button>
 <button id="chooseFolder" title="Send folder as ZIP" aria-label="Send folder as ZIP"><svg class="icon"><use href="#i-folder"/></svg>Folder</button>
 </div>
 <input id="files" type="file" multiple hidden>
+<input id="camera" type="file" accept="image/*" capture="environment" hidden>
 <input type="file" id="folder" webkitdirectory multiple hidden>
 </div>
 <div id="transfer"><progress hidden aria-label="File upload"></progress>
@@ -182,11 +184,16 @@ $('#alerts').onclick=async()=>{
 }
 const arrived=$('#arrived'),freshIds=new Set()
 let pending=null
+function markSeen(){
+ if(document.hidden||!known)return
+ try{localStorage.setItem('inboxSeen',String(allItems[0]?.time||0))}catch{}
+}
+document.addEventListener('visibilitychange',markSeen)
 function showItems(items,reset=false){
  pending=null
  arrived.hidden=true
  allItems=items
- try{localStorage.setItem('inboxSeen',String(items[0]?.time||0))}catch{}
+ markSeen()
  if(main.hidden||reset)filter()
  else render()
 }
@@ -210,7 +217,10 @@ function arrivals(items){
  }
  known=new Set(items.map(item=>item.id))
  for(const id of freshIds)if(!known.has(id))freshIds.delete(id)
- for(const id of chosen.keys())if(!known.has(id))chosen.delete(id)
+ for(const id of chosen.keys())if(!known.has(id)){
+  chosen.delete(id)
+  removedCount++
+ }
  selectionSummary()
  sent.clear()
  const visible=new Set(allItems.map(item=>item.id))
@@ -329,31 +339,48 @@ document.addEventListener('paste',e=>{
  if(!file)return
  e.preventDefault()
  const ext=file.type.split('/')[1]
- const pastedImage=new File([file],'Screenshot '+new Date().toISOString().slice(0,19).replaceAll(':','-')+'.'+ext,{type:file.type})
+ reviewImage(new File([file],'Screenshot '+new Date().toISOString().slice(0,19).replaceAll(':','-')+'.'+ext,{type:file.type}))
+})
+const camera=$('#camera'),takePhoto=$('#take-photo')
+takePhoto.onclick=()=>camera.click()
+camera.onchange=()=>{
+ const file=camera.files[0]
+ camera.value=''
+ if(!file||main.hidden||drop.disabled)return
+ if(!file.type.startsWith('image/'))return showError(Error('Choose an image to share.'))
+ reviewImage(file)
+}
+function reviewImage(file){
  if(shot.src)URL.revokeObjectURL(shot.src)
  const url=URL.createObjectURL(file)
+ shot.onerror=()=>{
+  screenshot.close()
+  showError(Error('Cannot preview this image. Use Choose files to send it without a preview.'))
+ }
  shot.src=url
  $('#shot-size').textContent=sizeLabel(file.size)
  $('#send-shot').onclick=()=>{
   screenshot.close()
-  send([pastedImage])
+  send([file])
  }
  screenshot.onclose=()=>{
   if(screenshot.open)return
   URL.revokeObjectURL(url)
+  shot.onerror=null
   shot.removeAttribute('src')
   $('#send-shot').onclick=null
   screenshot.onclose=null
  }
  screenshot.showModal()
-})
+}
 $('#cancel-shot').onclick=()=>screenshot.close()
 
 const chosen=new Map(),batch=$('#batch'),zipButton=$('#download-zip'),selectFiles=$('#select-files')
-let zipRequest
+let zipRequest,removedCount=0
 function selection(active){
  if(!active){
   chosen.clear()
+  removedCount=0
   for(const box of itemsBox.querySelectorAll('.pick'))box.checked=false
  }
  itemsBox.classList.toggle('selecting',active)
@@ -365,7 +392,8 @@ function selection(active){
 function selectionSummary(){
  const size=[...chosen.values()].reduce((n,item)=>n+item.size,0)
  const large=size>256*1024**2
- $('#selection-size').textContent=chosen.size+' selected · '+sizeLabel(size)+(large?' · Choose up to 256 MiB':'')
+ const removed=removedCount?' · '+removedCount+' removed from inbox':''
+ $('#selection-size').textContent=chosen.size+' selected · '+sizeLabel(size)+removed+(large?' · Choose up to 256 MiB':'')
  zipButton.disabled=!chosen.size||large||!!zipRequest
 }
 selectFiles.onclick=()=>selection(batch.hidden)
@@ -752,7 +780,7 @@ async function send(batch){
  retryBatch=batch
  $('#resume').hidden=true
  $('#pause').hidden=batch[0]===note
- drop.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=true
+ drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=true
  try{
   msg.className=''
   for(const [i,file] of batch.entries()){
@@ -771,7 +799,7 @@ async function send(batch){
   $('#resume').hidden=main.hidden||!retryBatch[0]||retryBatch[0]===note
  }finally{
   progress.hidden=$('#pause').hidden=true
-  drop.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=false
+  drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=false
   files.value=folder.value=''
   await refresh()
  }

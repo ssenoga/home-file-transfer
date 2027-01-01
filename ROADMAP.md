@@ -1,39 +1,71 @@
-# HomeDrop ideas
+# HomeDrop release milestones
 
-Brainstorm after [v0.6.0](README.md). The first three ideas are being tested on the development branch. The remaining ideas are open for discussion. The goal is to make moving something between devices as easy on the thousandth transfer as on the first.
+[HomeDrop](README.md) is at v0.6.0. The four v0.7.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
 
-## In development
+## v0.7.0 — Everyday sharing
+
+Test the four sharing flows across devices before release.
 
 | Idea | How it would work | What to watch for |
 | --- | --- | --- |
+| Take a photo | Open the camera from Quick share, review a photo and send or cancel. | Check the native camera on iOS and Android. Verify the regular file picker remains available and drafts survive both actions. |
 | Paste a screenshot | Take a screenshot, paste it into Quick share, review the thumbnail and press Send. | Read only on an explicit paste. Keep existing text drafts and let the user cancel. |
 | New since last visit | Show a badge on new arrivals and a **Show new** button when files arrive mid-scroll. | Track the last visit per browser. Keep the current page steady while browsing or selecting. |
 | Download selected | Pick several photos or files across pages and download one ZIP. Show the count and total size before starting. | Handle duplicate filenames and missing items. The first version caps selection at 256 MiB. Explore streaming larger archives directly to disk. |
 
 **First experiment** — Send three screenshots from a laptop to a second computer without saving or naming files first. Check that canceling one sends nothing, ordinary text paste still works, and the other two arrive at their original resolution. If this solves the daily friction, follow with batch download on the receiving side.
 
-## Keep a busy inbox useful
+## v0.8.0 — Inbox management
 
-- **Transfer bundles** — Give files sent together one expandable card, an optional caption and a Download all button. Keep individual files searchable.
-- **Pins** — Keep a frequently copied link, note or document at the top. Decide whether pins belong to each browser or everyone. Make automatic cleanup rules visible before pinning.
-- **Search full notes** — Find a phrase beyond the first 320 bytes. Search on the host so opening the inbox stays fast.
-- **Recently deleted** — Offer Undo and a short recovery window for manual removals. Show how much space recoverable items use and offer permanent deletion. Keep scheduled expiry separate.
+Recover accidentally deleted items, group related files and make saved content easier to find.
 
-## Make sharing easier on more devices
+- [ ] Add Undo, restore and permanent deletion for manual removals. Show storage use and allow a configurable recovery period. Keep scheduled expiry separate.
+- [ ] Group files sent together in one expandable card with an optional caption and Download all. Keep individual files searchable.
+- [ ] Pin links, notes and documents. Decide whether pins are shared and show how automatic cleanup affects them.
+- [ ] Search full notes on the host, including matches beyond the first 320 bytes.
+- [ ] Add searchable clipboard history for explicitly shared items, with copy, pin and expiry controls.
 
-- **Phone camera** — Take a photo directly from Quick share, review it, then send it. Keep the regular file picker available.
-- **Desktop shortcuts** — Send a file from Finder, File Explorer or a Linux file manager. Show the destination inbox before sending.
-- **Sender labels** — Add an optional friendly label such as “Kitchen laptop” to a transfer. Avoid exposing system hostnames or treating labels as proof of identity.
-- **Guest drop box** — Let a visitor scan a temporary QR code and upload photos without seeing the inbox. Require separate upload-only permissions, a size limit, expiry and host revocation.
+## v0.9.0 — Device management
 
-## Explore later
+Let hosts control who can join and what each device can do. Give guests a way to contribute without exposing the inbox.
 
-- **Host migration** — Move the inbox to a new computer with a verified export and a restore preview. Keep access credentials out of the export.
-- **Media playback** — Preview supported audio and video on demand. Avoid autoplay and show a download option for unsupported formats.
-- **Direct delivery** — Send to one paired device. First decide who can read stored files, what happens when the recipient is offline and when undelivered items expire.
+- [ ] Issue temporary upload-only guest QR codes with size limits, expiry and host revocation. Verify guests cannot list, read or remove items.
+- [ ] Show friendly device names, sender labels and online status. Keep system hostnames private and use authenticated sessions to identify devices.
+- [ ] Add host approval, per-device permissions for browsing, uploading, downloading and deleting, and a history of access.
 
-## Questions for the next discussion
+## v1.0.0 — Personal delivery
 
-1. What gets shared most often now — screenshots, links, folders or documents?
-2. When a transfer is complete, should it stay easy to find or disappear from the everyday view?
-3. Would a guest ever need to send something without joining the shared inbox?
+Send to a paired device or everyone, track delivery and simplify first-time pairing.
+
+- [ ] Enforce recipient access on the host. Define who can read stored copies and when queued transfers expire before enabling offline delivery.
+- [ ] Show delivery confirmations and transfer history with sender, recipient, speed, time remaining and retry controls. Distinguish an upload to the host from receipt by a device.
+- [ ] Guide users through certificate verification when connecting for the first time.
+
+## v1.1.0 — Media previews
+
+Play supported audio and video on demand, preview PDFs and add a fullscreen photo slideshow with image details.
+
+- [ ] Keep playback user-initiated and offer downloads for unsupported formats.
+- [ ] Isolate PDF previews from the inbox and let users download the original.
+- [ ] Add slideshow navigation and optional image metadata.
+
+## v1.2.0 — System integration
+
+Make HomeDrop accessible from the desktop tray or menu bar, file managers and mobile share sheets.
+
+- [ ] Send from Finder, File Explorer or Linux file managers after confirming the destination.
+- [ ] Support installation as a web app and mobile sharing where the platform allows it.
+- [ ] Add keyboard shortcuts, system light and dark themes, translations and verified automatic updates.
+
+## v2.0.0 — Personal home server
+
+Support always-on hosting, automated transfers, photo backup and optional encryption at rest.
+
+- [ ] Document headless and Docker deployments for Linux servers, Raspberry Pi and NAS devices.
+- [ ] Let users choose folders to share automatically. Add incremental photo backup with duplicate detection and date-based organization.
+- [ ] Define key recovery before offering encrypted storage. Support host migration with verified export and restore previews that exclude access credentials.
+
+## Open ideas
+
+- Explore private folders, per-item expiry and one-time downloads once recipient permissions are in place.
+- Decide which shared items should remain visible after delivery and which should leave the everyday inbox.

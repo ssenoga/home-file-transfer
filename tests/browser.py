@@ -151,6 +151,56 @@ def check_inbox(page, url):
     page.set_viewport_size({"width": 390, "height": 800})
     page.evaluate("window.scrollTo(0, 900)")
     assert panel.bounding_box()["y"] < 0
+    return png
+
+
+def check_camera(phone, receiver, png):
+    phone.set_viewport_size({"width": 390, "height": 800})
+    phone.fill("textarea", "camera draft")
+    photo = {"name": "Camera.png", "mimeType": "image/png", "buffer": png}
+    with phone.expect_file_chooser() as chooser:
+        phone.click("#take-photo")
+    assert chooser.value.element.get_attribute("capture") == "environment"
+    chooser.value.set_files(photo)
+    phone.locator("#screenshot img").evaluate("img => img.decode()")
+    phone.click("#cancel-shot")
+    assert phone.input_value("textarea") == "camera draft"
+    assert not phone.locator("article:has-text('Camera.png')").count()
+
+    phone.set_input_files("#camera", photo)
+    phone.click("#send-shot")
+    phone.wait_for_selector("article:has-text('Camera.png')")
+    assert phone.input_value("textarea") == "camera draft"
+    assert not phone.locator("article.fresh:has-text('Camera.png')").count()
+    receiver.bring_to_front()
+    receiver.click("#arrived")
+    with receiver.expect_download() as original:
+        receiver.click("article.fresh:has-text('Camera.png') a[download]")
+    assert original.value.path().read_bytes() == png
+
+    receiver.click("#select-files")
+    receiver.check('.pick[title="Select Camera.png"]')
+    phone.once("dialog", lambda dialog: dialog.accept())
+    phone.click('[aria-label="Remove Camera.png"]')
+    receiver.wait_for_selector("#selection-size:text('removed')")
+    assert receiver.is_disabled("#download-zip")
+    receiver.click("#select-files")
+    assert "removed" not in receiver.inner_text("#selection-size")
+
+
+def check_background_arrival(page, sender, url):
+    page.bring_to_front()
+    page.evaluate("window.scrollTo(0, 0)")
+    page.evaluate("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+    page.evaluate("async () => { while (loading) await new Promise(requestAnimationFrame) }")
+    seen = page.evaluate("localStorage.inboxSeen")
+    response = sender.request.post(url + "/api", data="While away", headers={"X-Share": "1"})
+    assert response.status == 201
+    page.evaluate("refresh()")
+    page.wait_for_selector("article.fresh:has-text('While away')")
+    assert page.evaluate("localStorage.inboxSeen") == seen
+    page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    assert int(page.evaluate("localStorage.inboxSeen")) > int(seen)
 
 
 def run(server, home, loopback):
@@ -169,13 +219,22 @@ def run(server, home, loopback):
 
     with sync_playwright() as p:
         browser = p.chromium.launch(args=["--no-proxy-server"])
-        page = browser.new_page(ignore_https_errors=True)
-        page.goto(url, wait_until="networkidle")
-        page.fill("form input", code)
-        page.click("form button")
-        page.wait_for_selector("main")
+
+        def connect():
+            page = browser.new_page(ignore_https_errors=True)
+            page.goto(url, wait_until="networkidle")
+            page.fill("form input", code)
+            page.click("form button")
+            page.wait_for_selector("main")
+            return page
+
+        page = connect()
         check_resume(page, home)
-        check_inbox(page, url)
+        png = check_inbox(page, url)
+        phone = connect()
+        check_camera(phone, page, png)
+        check_background_arrival(page, phone, url)
+        browser.close()
 
 
 parser = argparse.ArgumentParser(description=__doc__)

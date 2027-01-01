@@ -86,8 +86,9 @@ Both features start off. Startup uses your desktop session, so you do not need t
 
 Quick share stays visible beside the inbox as you scroll on desktop. On smaller screens it scrolls with the page.
 
+- **Take a photo** with the camera button in Quick share on a phone. Depending on your browser, this opens the camera or an image picker. Review the photo and select **Send image** or **Cancel**. Both keep your text draft. Use **Choose files** for images your browser can't preview.
 - **Paste an image** with Ctrl+V or Command+V in the inbox. Review the image and choose **Send image** or **Cancel**. Your text draft stays in place. The **Paste** button in the note editor is for text.
-- **Select** files across pages, then choose **Download ZIP**. The browser prepares one archive for up to 256 MiB of selected files. Duplicate names get a numeric prefix. Download larger files individually.
+- **Select** files across pages, then choose **Download ZIP**. The browser prepares one archive for up to 256 MiB of selected files. Duplicate names get a numeric prefix. If someone removes a selected file, the selection summary shows how many were removed. Download larger files individually.
 - **New** marks arrivals since the last visit in this browser. When you are further down the page, selecting files or filtering, choose **Show new items** to return to the latest items. The browser saves the latest item timestamp locally.
 
 ### Sharing basics
