@@ -189,14 +189,33 @@ struct Item {
     size: u64,
     time: u64,
     preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires: Option<u64>,
     #[serde(flatten)]
     group: Option<storage::Bundle>,
+}
+
+// Keep the original deadline in the filename across restarts and restores.
+fn deadline(id: &str) -> Option<u64> {
+    let value = id.get(36..)?.strip_prefix("-t-")?;
+    if value.len() != 13 || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn expired(id: &str) -> bool {
+    deadline(id).is_some_and(|end| end <= trash::now())
+}
+
+fn is_note(id: &str) -> bool {
+    id.get(36..) == Some("-t") || deadline(id).is_some()
 }
 
 fn valid(id: &str) -> bool {
     id.get(..36).is_some_and(|v| Uuid::try_parse(v).is_ok())
         && id.get(36..).is_some_and(|v| {
-            v == "-t"
+            is_note(id)
                 || (v.starts_with("-f-")
                     && v.len() > 3
                     && !v.contains(['/', '\\'])
@@ -217,6 +236,7 @@ fn disk(e: io::Error) -> Status {
 }
 
 async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, Status> {
+    storage::expire_notes(&s);
     let revision = s.revision.load(Ordering::Acquire).to_string();
     if headers
         .get("x-inbox-version")
@@ -228,7 +248,9 @@ async fn list(State(s): State<Share>, headers: HeaderMap) -> Result<Response, St
     let current = s.revision.load(Ordering::Acquire);
     if listing.as_ref().is_none_or(|(rev, _)| *rev != current) {
         let bytes = tokio::task::spawn_blocking(move || -> io::Result<_> {
-            Ok(serde_json::to_vec(&read_inbox(&s.dir)?)?)
+            let mut items = read_inbox(&s.dir)?;
+            items.retain(|item| !expired(&item.id));
+            Ok(serde_json::to_vec(&items)?)
         })
         .await
         .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
@@ -273,7 +295,7 @@ async fn search_notes(
         let Ok(id) = entry.file_name().into_string() else {
             continue;
         };
-        if id.len() != 38 || !valid(&id) {
+        if !is_note(&id) || !valid(&id) || expired(&id) {
             continue;
         }
         let meta = match entry.metadata().await {
@@ -305,7 +327,7 @@ async fn search_notes(
 
 fn note_preview(path: &std::path::Path, id: &str) -> io::Result<Option<String>> {
     use std::io::Read;
-    if id.len() != 38 {
+    if !is_note(id) {
         return Ok(None);
     }
     let mut buf = Vec::new();
@@ -347,6 +369,7 @@ fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<Item>> {
         };
         let group = storage::Bundle::load(dir, &id)?;
         items.push(Item {
+            expires: deadline(&id),
             group,
             id,
             size: meta.len(),
@@ -360,6 +383,7 @@ fn read_inbox(dir: &std::path::Path) -> io::Result<Vec<Item>> {
 
 #[derive(Deserialize)]
 struct Upload {
+    hours: Option<u64>,
     name: Option<String>,
 }
 
@@ -393,7 +417,12 @@ async fn upload(
     mut body: Body,
 ) -> Result<(Status, String), Status> {
     let uid = Uuid::new_v4();
-    let (id, limit) = match q.name {
+    if let Some(hours) = q.hours
+        && (q.name.is_some() || !matches!(hours, 1 | 24 | 168))
+    {
+        return Err(Status::BAD_REQUEST);
+    }
+    let (mut id, limit) = match q.name {
         Some(name) => (format!("{uid}-f-{name}"), 8_u64 << 30),
         None => (format!("{uid}-t"), NOTE_LIMIT),
     };
@@ -420,10 +449,17 @@ async fn upload(
         }
     }
     file.flush().await.map_err(disk)?;
-    let store = s.storage.lock().unwrap();
+    let mut store = s.storage.lock().unwrap();
     store.check_space(0)?;
-    tmp.persist_noclobber(s.dir.join(id))
+    if let Some(hours) = q.hours {
+        let hours = store
+            .keep_days
+            .map_or(hours, |days| hours.min(u64::from(days) * 24));
+        id.push_str(&format!("-{}", trash::now() + hours * 3_600_000));
+    }
+    tmp.persist_noclobber(s.dir.join(&id))
         .map_err(|e| disk(e.error))?;
+    store.track(&id);
     reservation.bytes = 0;
     s.revision.fetch_add(1, Ordering::Release);
     Ok((Status::CREATED, uid.to_string()))
@@ -442,12 +478,19 @@ async fn download(
     if !valid(&q.id) {
         return Err(Status::BAD_REQUEST);
     }
+    if expired(&q.id) {
+        return Err(Status::NOT_FOUND);
+    }
     let path = s.dir.join(&q.id);
     let meta = fs::symlink_metadata(&path).await.map_err(disk)?;
     if !meta.is_file() {
         return Err(Status::NOT_FOUND);
     }
-    let name = q.id.get(39..).unwrap_or("note.txt");
+    let name = if is_note(&q.id) {
+        "note.txt"
+    } else {
+        &q.id[39..]
+    };
     let encoded = percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
     let mut response = tower_http::services::ServeFile::new(path)
         .try_call(req)
@@ -622,6 +665,7 @@ async fn inbox_round_trip() {
         State(s.clone()),
         Query(Upload {
             name: Some("report 📄.bin".into()),
+            hours: None,
         }),
         Body::from(bytes),
     )
@@ -675,7 +719,10 @@ async fn inbox_round_trip() {
     assert_eq!(s.revision.load(Ordering::Acquire), 3);
     let too_large = upload(
         State(s),
-        Query(Upload { name: None }),
+        Query(Upload {
+            name: None,
+            hours: None,
+        }),
         Body::from(vec![0; 1048577]),
     )
     .await;
@@ -725,7 +772,10 @@ async fn pending_upload_reserves_quota_until_cancelled() {
     let send = || {
         upload(
             State(s.clone()),
-            Query(Upload { name: None }),
+            Query(Upload {
+                name: None,
+                hours: None,
+            }),
             Body::from("abc"),
         )
     };
@@ -760,4 +810,67 @@ async fn search_long_notes_across_preview_boundary() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn timed_notes_expire_after_restart_even_in_trash() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Share::new(dir.path().into(), String::new(), String::new());
+    let send = |hours| {
+        upload(
+            State(s.clone()),
+            Query(Upload {
+                name: None,
+                hours: Some(hours),
+            }),
+            Body::from("link"),
+        )
+    };
+    assert_eq!(send(2).await, Err(Status::BAD_REQUEST));
+    send(1).await.unwrap();
+    let item = read_inbox(dir.path()).unwrap().pop().unwrap();
+    assert_eq!(item.preview.as_deref(), Some("link"));
+    let end = item.expires.unwrap();
+    assert!(end > trash::now() && end <= trash::now() + 3_600_000);
+    let deleted = trash::remove(
+        State(s.clone()),
+        Query(Key {
+            id: item.id.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+    let folder = dir.path().join(
+        serde_json::to_value(deleted.0).unwrap()["key"]
+            .as_str()
+            .unwrap(),
+    );
+    let old = format!("{}-t-{}", Uuid::new_v4(), trash::now() - 1000);
+    fs::rename(folder.join(item.id), folder.join(&old))
+        .await
+        .unwrap();
+    let id = format!("{}-t-{}", Uuid::new_v4(), trash::now() - 1000);
+    fs::write(dir.path().join(&id), "text").await.unwrap();
+    *s.storage.lock().unwrap() = storage::Storage::load(dir.path()).unwrap();
+    assert_eq!(s.storage.lock().unwrap().used, 8);
+    assert_eq!(
+        download(
+            State(s.clone()),
+            Query(Key { id }),
+            Request::new(Body::empty())
+        )
+        .await
+        .unwrap_err(),
+        Status::NOT_FOUND
+    );
+    let response = list(State(s.clone()), HeaderMap::new()).await.unwrap();
+    assert_eq!(
+        axum::body::to_bytes(response.into_body(), 128)
+            .await
+            .unwrap(),
+        "[]"
+    );
+    trash::expire(&s);
+    assert_eq!(s.storage.lock().unwrap().used, 0);
+    assert!(!folder.exists());
 }

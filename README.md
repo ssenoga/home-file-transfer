@@ -86,6 +86,8 @@ Both features start off. Startup uses your desktop session, so you do not need t
 
 Quick share stays visible beside the inbox as you scroll on desktop. On smaller screens it scrolls with the page.
 
+- **Open Notes** for shared clipboard history. Only text and links someone sends to the inbox appear here. Choose **Paste** to review clipboard text, then **Send text** to share it with everyone connected. Search, copy or pin entries from Notes.
+- **Delete after** applies to the next text you send. Choose one hour, one day or one week. The selector resets to **Host default** after sending. With the default, only the host's optional cleanup schedule applies. A shorter host limit takes precedence.
 - **Search full notes** in All or Notes. Filenames and previews filter immediately. After a short pause, the host checks longer notes and returns matching IDs. Open a note to jump to the first highlighted match. Search skips file contents and Recently deleted. If the host search fails, you can still search filenames and previews.
 - **Pin a file, link or note** with the pushpin beside its actions. Select it again to unpin. Pins appear first in this browser profile at the same host address, including in search results. Pinning a file inside a bundle moves the bundle up and puts that file first inside it. Pins do not prevent deletion or scheduled cleanup.
 - **Send a bundle** by choosing or dropping several files together. Add an optional caption and select **Send files**. In **All** with newest first, expand the card to see the files or choose **Download all** for a ZIP up to 256 MiB. Search, filters and other sort orders show individual files. Folders still upload as a single ZIP.
@@ -134,6 +136,8 @@ After removing a file or note, select **Undo** or open **Recently deleted** besi
 The host keeps manually removed items for seven days by default and checks for expiry at startup and hourly. Set `HOMEDROP_TRASH_DAYS` to a positive whole number before starting the host to change this period. Shortening it can permanently delete existing recoverable items on startup.
 
 Scheduled inbox cleanup bypasses Recently deleted. Restored files retain their original modification time, so scheduled cleanup may remove them on the next check.
+
+Timed notes keep their original deadline through restarts, pinning, removal and restore. The host stops serving expired notes and checks for permanent deletion at startup and every minute while running. Expiry cannot erase copies already received by another device.
 
 ### Control storage use
 

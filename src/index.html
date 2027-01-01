@@ -117,6 +117,10 @@
 <div id="note"><div class="note-title"><h3>Send a note</h3>
 <button id="paste" title="Paste clipboard" aria-label="Paste clipboard"><svg class="icon"><use href="#i-paste"/></svg>Paste</button></div>
 <textarea aria-label="Shared text" placeholder="Type or paste text, a link, or a snippet…" maxlength="1048576"></textarea>
+<label class="expiry">Delete after<select id="expiry">
+<option value="">Host default</option><option value="1">1 hour</option><option value="24">1 day</option><option value="168">1 week</option>
+</select></label>
+<small id="expiry-warning" hidden>Expiry permanently deletes this shared text, even if pinned or in Recently deleted.</small>
 <div class="send-row"><small id="shortcut">Ctrl + Enter</small><button id="send" class="primary"><svg class="icon"><use href="#i-send"/></svg>Send text</button></div></div>
 <div id="usage"><svg class="icon"><use href="#i-drive"/></svg><small id="storage"></small>
 <button id="open-trash" aria-haspopup="dialog">Recently deleted</button></div>
@@ -129,7 +133,7 @@
 <button data-kind="all" aria-pressed="true">All</button>
 <button data-kind="images" aria-pressed="false">Images</button>
 <button data-kind="files" aria-pressed="false">Files</button>
-<button data-kind="text" aria-pressed="false">Notes</button>
+<button title="Shared notes and clipboard history" data-kind="text" aria-pressed="false">Notes</button>
 </div>
 <div class="tools">
 <button id="select-files" aria-pressed="false" title="Select files for a ZIP download">Select</button>
@@ -140,6 +144,7 @@
 </div>
 </div>
 </div>
+<div id="clipboard-history" hidden><h3>Shared clipboard history</h3><small>Only text and links sent to this inbox appear here. Search, pin or copy a note.</small></div>
 <p id="search-status" role="status"></p>
 <p id="cleanup" hidden></p>
 <button class="primary" id="arrived" aria-live="polite" hidden></button>
@@ -160,10 +165,13 @@ const form=$('form'),main=$('main'),msg=$('#msg'),state=$('#state'),drop=$('#dro
 const search=$('[type=search]'),progress=$('progress'),kind=$('#kind')
 let version='',loading=false,known=null,alerts=false,generation=0
 const sent=new Set(),uploadIds=new Map()
+const expiry=$('#expiry')
+expiry.onchange=()=>$('#expiry-warning').hidden=!expiry.value
 let draft=''
 function signedOut(discard=false){
  if(discard){draft='';uploadIds.clear()}
  else if(!main.hidden)draft=note.value
+ if(!draft){expiry.value='';expiry.onchange()}
  generation++
  version=''
  known=pending=null
@@ -404,6 +412,7 @@ function render(){
 function filter(){
  searchNotes()
  page=0
+ $('#clipboard-history').hidden=selected!=='text'
  for(const button of kind.children)button.setAttribute('aria-pressed',button.dataset.kind===selected)
  render()
 }
@@ -665,7 +674,8 @@ const dateFormat=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',
 const itemUrl=item=>'/api/item?id='+encodeURIComponent(item.id)
 const imageUrl=item=>'/api/image?id='+encodeURIComponent(item.id)
 const canView=item=>item.kind==='images'&&item.size<=32*1024**2
-const meta=item=>sizeLabel(item.size)+' · '+dateFormat.format(item.time)
+const expires=item=>item.expires?'Expires '+dateFormat.format(item.expires):''
+const meta=item=>sizeLabel(item.size)+' · '+(expires(item)||dateFormat.format(item.time))
 let current,previewRequest
 $('#preview-close').onclick=()=>preview.close()
 preview.onclose=()=>{
@@ -781,7 +791,7 @@ async function loadTrash(){
   const total=items.reduce((sum,item)=>sum+item.size,0)
   trashSummary.textContent=(items.length?'':'No deleted items · ')+sizeLabel(total)+' used · Kept for '+days+(days===1?' day':' days')+' after removal.'
   for(const item of items){
-   const li=element('li',''),name=item.preview?.trim()||item.id.slice(39)||'Text note'
+   const li=element('li',''),name=item.preview===null?item.id.slice(39):item.preview.trim()||'Text note'
    const restore=element('button','Restore'),purge=element('button','Delete forever')
    restore.className='restore'
    purge.className='purge'
@@ -791,7 +801,7 @@ async function loadTrash(){
    purge.onclick=()=>{
     if(confirm('Permanently delete “'+name+'” for everyone? This cannot be undone.'))changeTrash(item,'DELETE',purge)
    }
-   li.append(element('strong',name),element('small','Removed '+dateFormat.format(item.time)+' · '+sizeLabel(item.size)),restore,purge)
+   li.append(element('strong',name),element('small','Removed '+dateFormat.format(item.time)+' · '+sizeLabel(item.size)+(item.expires?' · '+expires(item):'')),restore,purge)
    trashItems.append(li)
   }
  }catch(e){
@@ -844,7 +854,9 @@ function row(item){
  actions.className='actions'
  const title=element('strong',isText?name.trim().split('\n')[0]||'Text note':name)
  title.title=name
- data.append(title,element('small',meta(item)))
+ const details=element('small',meta(item))
+ if(item.expires){details.className='expires';details.title=expires(item)}
+ data.append(title,details)
  const previewable=isText||canView(item)||(/\.(txt|md|log|csv)$/i.test(name)&&item.size<=256*1024)
  const cover=element(previewable?'button':'div','')
  cover.className='cover'
@@ -991,18 +1003,18 @@ form.onsubmit=e=>{
  connect($('input').value.trim().toLowerCase())
 }
 const dialog=$('#pair-dialog'),qr=$('#pair-dialog img')
-let expiry
+let pairTimer
 $('#pair').onclick=async()=>{
  try{
   const image=await (await request('/api/pair','POST')).blob()
   qr.src=URL.createObjectURL(image)
   dialog.showModal()
-  expiry=setTimeout(()=>dialog.close(),120000)
+  pairTimer=setTimeout(()=>dialog.close(),120000)
  }catch(e){showError(e)}
 }
 $('#close').onclick=()=>dialog.close()
 dialog.onclose=()=>{
- clearTimeout(expiry)
+ clearTimeout(pairTimer)
  URL.revokeObjectURL(qr.src)
  qr.removeAttribute('src')
 }
@@ -1030,7 +1042,7 @@ async function send(batch,bundle=null){
  retryBundle=bundle
  $('#resume').hidden=true
  $('#pause').hidden=batch[0]===note
- drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=true
+ drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=expiry.disabled=note.disabled=true
  try{
   msg.className=''
   for(const [i,file] of batch.entries()){
@@ -1038,8 +1050,10 @@ async function send(batch,bundle=null){
     sent.add(await transfer(file,(i+1)+' of '+batch.length+' · '+file.name,bundle))
    }else{
     msg.textContent='Sending text…'
-    sent.add(await (await request('/api','POST',note.value)).text())
-    note.value=''
+    const url=expiry.value?'/api?hours='+expiry.value:'/api'
+    sent.add(await (await request(url,'POST',note.value)).text())
+    note.value=expiry.value=''
+    expiry.onchange()
    }
    retryBatch=batch.slice(i+1)
   }
@@ -1050,7 +1064,7 @@ async function send(batch,bundle=null){
   $('#resume').hidden=main.hidden||!retryBatch[0]||retryBatch[0]===note
  }finally{
   progress.hidden=$('#pause').hidden=true
-  drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=note.disabled=false
+  drop.disabled=takePhoto.disabled=$('#choose-files').disabled=$('#chooseFolder').disabled=$('#logout').disabled=$('#send').disabled=expiry.disabled=note.disabled=false
   files.value=folder.value=''
   await refresh()
  }

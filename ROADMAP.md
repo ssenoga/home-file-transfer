@@ -1,6 +1,6 @@
 # HomeDrop release milestones
 
-[HomeDrop](README.md) is at v0.6.0. The four v0.7.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
+[HomeDrop](README.md) is at v0.6.0. The v0.7.0 and v0.8.0 features are on the development branch. Track progress in [GitHub milestones](https://github.com/ssenoga/home-file-transfer/milestones). No release dates have been set.
 
 ## v0.7.0 — Everyday sharing
 
@@ -23,7 +23,7 @@ Recover accidentally deleted items, group related files and make saved content e
 - [x] Group files sent together in one expandable card with an optional caption and Download all. Keep individual files searchable.
 - [x] Pin links, notes and documents per browser profile. Show the host's scheduled cleanup period when enabled. Pins still expire with the original items.
 - [x] Search full notes on the host, including matches beyond the first 320 bytes.
-- [ ] Add searchable clipboard history for explicitly shared items, with copy, pin and expiry controls.
+- [x] Use Notes as shared clipboard history for explicitly sent text and links, with search, copy, personal pins and optional expiry.
 
 ## v0.9.0 — Device management
 

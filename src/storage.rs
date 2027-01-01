@@ -20,6 +20,7 @@ pub const GIB: u64 = 1 << 30;
 pub struct Storage {
     pub used: u64,
     pub pending: u64,
+    timed: std::collections::BTreeSet<(u64, String)>,
     pub limit: u64,
     pub keep_days: Option<u32>,
     pub trash: crate::trash::Trash,
@@ -32,7 +33,40 @@ fn partial(name: &str) -> bool {
     })
 }
 
+pub fn expire_notes(s: &Share) {
+    let mut store = s.storage.lock().unwrap();
+    let now = crate::trash::now();
+    let due: Vec<_> = store
+        .timed
+        .iter()
+        .take_while(|(end, _)| *end <= now)
+        .map(|(_, id)| id.clone())
+        .collect();
+    if !due.is_empty() {
+        for id in due {
+            if let Err(e) = store.remove(&s.dir.join(&id)) {
+                if e.kind() == io::ErrorKind::NotFound {
+                    store.untrack(&id);
+                } else {
+                    eprintln!("Could not expire note: {e}");
+                }
+            }
+        }
+        s.revision.fetch_add(1, Ordering::Release);
+    }
+}
+
 impl Storage {
+    pub fn track(&mut self, id: &str) {
+        if let Some(time) = crate::deadline(id) {
+            self.timed.insert((time, id.to_owned()));
+        }
+    }
+    pub fn untrack(&mut self, id: &str) {
+        if let Some(time) = crate::deadline(id) {
+            self.timed.remove(&(time, id.to_owned()));
+        }
+    }
     pub fn check_space(&self, additional: u64) -> Result<(), Status> {
         if self.limit != 0 && self.used + additional > self.limit {
             return Err(Status::INSUFFICIENT_STORAGE);
@@ -61,6 +95,7 @@ impl Storage {
                 continue;
             }
             let len = item.metadata()?.len();
+            storage.track(&name);
             storage.used += len;
             if partial(&name) {
                 storage.pending += len;
@@ -86,6 +121,7 @@ impl Storage {
             .and_then(|name| name.to_str())
             .filter(|id| valid(id))
         {
+            self.untrack(id);
             Bundle::clear(path.parent().unwrap(), id);
         }
         self.used = self.used.saturating_sub(meta.len());
@@ -128,7 +164,7 @@ impl Bundle {
     }
 
     pub fn load(dir: &Path, id: &str) -> io::Result<Option<Self>> {
-        if id.len() == 38 {
+        if crate::is_note(id) {
             return Ok(None);
         }
         match fs::read(dir.join(Self::name(id))) {

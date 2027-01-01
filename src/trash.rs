@@ -56,7 +56,7 @@ impl Trash {
     }
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -83,6 +83,7 @@ pub async fn list(State(s): State<Share>) -> Json<Listing> {
         .items
         .iter()
         .rev()
+        .filter(|(_, item)| !crate::expired(&item.id))
         .map(|(key, item)| Deleted {
             key: key.clone(),
             item: item.clone(),
@@ -102,6 +103,9 @@ pub async fn remove(
         return Err(Status::BAD_REQUEST);
     }
     let mut store = s.storage.lock().unwrap();
+    if crate::expired(&id) {
+        return Err(Status::NOT_FOUND);
+    }
     let path = s.dir.join(&id);
     let meta = fs::symlink_metadata(&path).map_err(disk)?;
     if !meta.is_file() {
@@ -118,7 +122,9 @@ pub async fn remove(
         let _ = fs::remove_dir(folder);
         return Err(disk(e));
     }
+    store.untrack(&id);
     let item = Item {
+        expires: crate::deadline(&id),
         group,
         id,
         time,
@@ -138,6 +144,9 @@ pub struct Selection {
 pub async fn restore(State(s): State<Share>, Query(q): Query<Selection>) -> Result<Status, Status> {
     let mut store = s.storage.lock().unwrap();
     let item = store.trash.items.get(&q.key).ok_or(Status::NOT_FOUND)?;
+    if crate::expired(&item.id) {
+        return Err(Status::NOT_FOUND);
+    }
     let folder = s.dir.join(&q.key);
     let dest = s.dir.join(&item.id);
     match fs::symlink_metadata(&dest) {
@@ -152,7 +161,8 @@ pub async fn restore(State(s): State<Share>, Query(q): Query<Selection>) -> Resu
         item.group.as_ref(),
     )
     .map_err(disk)?;
-    store.trash.items.remove(&q.key);
+    let restored = store.trash.items.remove(&q.key).unwrap();
+    store.track(&restored.id);
     let _ = fs::remove_dir(folder);
     s.revision.fetch_add(1, Ordering::Release);
     Ok(Status::NO_CONTENT)
@@ -180,7 +190,10 @@ pub fn expire(s: &Share) {
         .trash
         .items
         .iter()
-        .filter(|(_, item)| current.saturating_sub(item.time) >= age)
+        .filter(|(_, item)| {
+            current.saturating_sub(item.time) >= age
+                || item.expires.is_some_and(|end| end <= current)
+        })
         .map(|(key, _)| key.clone())
         .collect();
     for key in keys {

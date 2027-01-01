@@ -61,6 +61,11 @@ main{display:grid;grid-template-columns:clamp(280px,24vw,315px) minmax(0,1fr);ga
 #transfer:not(:has([hidden]+[hidden])){margin-top:8px}
 progress{accent-color:var(--blue);width:100%;min-width:0}
 #note{margin-top:22px;border-top:1px solid var(--line);padding-top:15px}
+#clipboard-history{margin-bottom:14px}
+.expiry{display:flex;align-items:center;justify-content:space-between;gap:5px;color:var(--muted);font-size:13px;margin:3px 0 10px}
+#expiry{background:var(--pale);color:var(--ink);padding:5px 8px;border-radius:8px}
+#expiry-warning{display:block;color:#914300;margin-bottom:10px}
+.data small.expires{color:#914300;white-space:normal}
 .note-title,.send-row,.toolbar,.heading,.viewer-bar{justify-content:space-between}
 #paste{color:var(--blue);padding-right:5px;font-size:13px}
 #paste .icon{width:16px}

@@ -328,6 +328,46 @@ def check_full_notes(page, url):
     assert page.locator("article:has-text('While away')").count() == 1
 
 
+def check_clipboard(sender, receiver):
+    sender.reload()
+    sender.wait_for_selector("main")
+    sender.evaluate("""() => {
+        window.reads = 0
+        Object.defineProperty(navigator, 'clipboard', {value: {
+            readText: async () => { window.reads++; return 'https://example.org/trail' }
+        }})
+    }""")
+    sender.click("#paste")
+    assert sender.evaluate("window.reads") == 1
+    link = sender.input_value("textarea")
+    assert link == "https://example.org/trail"
+    sender.select_option("#expiry", "1")
+    assert sender.is_visible("#expiry-warning")
+    assert not sender.locator("article:has-text('example.org/trail')").count()
+    sender.click("#send")
+    sender.wait_for_selector("article .expires")
+    assert sender.input_value("#expiry") == ""
+    receiver.reload()
+    receiver.click('[data-kind="text"]')
+    receiver.wait_for_selector("#clipboard-history")
+    receiver.fill('[type="search"]', "example.org/trail")
+    row = receiver.locator("article:has-text('example.org/trail')")
+    row.locator(".pin").click()
+    assert "Expires" in row.inner_text()
+    receiver.evaluate("""Object.defineProperty(navigator, 'clipboard', {value: {
+        writeText: async text => {window.copied = text}
+    }})""")
+    row.locator('[aria-label="Copy text"]').click()
+    row.locator('[aria-label="Copied"]').wait_for()
+    assert receiver.evaluate("window.copied") == link
+    deadline = row.locator(".expires").get_attribute("title")
+    receiver.once("dialog", lambda dialog: dialog.accept())
+    row.locator(".remove").click()
+    row.wait_for(state="detached")
+    receiver.click("#undo")
+    assert row.locator(".expires").get_attribute("title") == deadline
+
+
 def run(server, home, loopback):
     lines = server.stdout
     assert next(lines).startswith("Cleanup enabled.")
@@ -363,6 +403,7 @@ def run(server, home, loopback):
         check_trash(page, png)
         check_bundle(page, phone)
         check_pins(page, phone)
+        check_clipboard(phone, page)
         check_full_notes(page, url)
         browser.close()
 
