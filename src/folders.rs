@@ -133,7 +133,7 @@ pub fn load_photos(dir: &Path, store: &mut Storage) -> io::Result<()> {
     })
 }
 
-fn hash_copy(mut file: impl Read, mut out: impl Write) -> io::Result<String> {
+pub(crate) fn hash_copy(mut file: impl Read, mut out: impl Write) -> io::Result<String> {
     let mut digest = Context::new(&SHA256);
     let mut buffer = [0; 65536];
     loop {

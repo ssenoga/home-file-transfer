@@ -606,8 +606,10 @@ if not args.loopback and not (
 ):
     parser.error("Use an isolated Ubuntu Actions runner or a loopback-only test build.")
 with tempfile.TemporaryDirectory() as home:
+    env = {**os.environ, "HOME": home, "HOMEDROP_KEEP_DAYS": "14"}
+    env.pop("HOMEDROP_DATA_DIR", None)
     with subprocess.Popen(
-        [args.binary], env={**os.environ, "HOME": home, "HOMEDROP_KEEP_DAYS": "14"},
+        [args.binary], env=env,
         stdout=subprocess.PIPE, text=True
     ) as server:
         try:

@@ -188,7 +188,7 @@ pub fn expiry(id: &str, group: Option<&Bundle>) -> Option<u64> {
 }
 
 impl Bundle {
-    fn name(id: &str) -> String {
+    pub(crate) fn name(id: &str) -> String {
         format!("bundle-{}.json", access::digest(id))
     }
 

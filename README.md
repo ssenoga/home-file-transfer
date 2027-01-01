@@ -215,6 +215,10 @@ The inbox shows the total size of shared files, notes and unfinished transfers. 
 
 Unfinished transfers are hidden from the inbox and cleared on startup or hourly after 24 hours of inactivity. **Discard unfinished uploads** removes all partial copies immediately after confirmation, including active transfers. Completed items are unaffected.
 
+## Move or protect an inbox
+
+On the development branch, use [recovery and migration](MIGRATION.md) to plan an offline export, encrypt it with a separate recovery key, preview it and restore it into a new directory. The new host issues fresh credentials. Personal deliveries and deleted items stay on the old host. For live data at rest, select a directory on a mounted encrypted volume.
+
 ## Stop, restart and manage storage
 
 Quit HomeDrop or press **Ctrl+C** in the host terminal to stop sharing. Start the host again as in step 1. Each restart signs out temporary browsers. Shared items stay on the host until you remove them, so keep an eye on free disk space.

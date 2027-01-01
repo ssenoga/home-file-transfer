@@ -9,6 +9,7 @@ mod desktop;
 mod folders;
 mod hosting;
 mod images;
+mod migration;
 mod storage;
 mod trash;
 #[cfg(feature = "desktop")]
@@ -679,6 +680,9 @@ async fn download(
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|arg| arg == "migrate") {
+        return migration::run(&args[2..]);
+    }
     let desktop = args.iter().any(|a| a == "--desktop");
     #[cfg(feature = "desktop")]
     {
@@ -720,6 +724,40 @@ fn local_ip() -> io::Result<Ipv4Addr> {
     Ok(ip)
 }
 
+fn data_dir() -> io::Result<PathBuf> {
+    if let Some(value) = std::env::var_os("HOMEDROP_DATA_DIR") {
+        let path = PathBuf::from(value);
+        if !path.is_absolute()
+            || path.parent().is_none()
+            || !path.symlink_metadata().is_ok_and(|m| m.is_dir())
+            || !path
+                .join(".homedrop-volume")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+        {
+            return Err(io::Error::other(
+                "HOMEDROP_DATA_DIR must point to a dedicated directory with a .homedrop-volume marker. Check the mount.",
+            ));
+        }
+        return Ok(path);
+    }
+    Ok(std::env::home_dir()
+        .ok_or_else(|| io::Error::other("Cannot locate your home directory"))?
+        .join(".home-file-transfer"))
+}
+
+fn lock_store(dir: &std::path::Path) -> io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(".host.lock"))?;
+    file.try_lock().map_err(|_| {
+        io::Error::other("Cannot lock the inbox. Stop any running host before exporting.")
+    })?;
+    Ok(file)
+}
+
 enum HostMode {
     Terminal,
     #[cfg(feature = "desktop")]
@@ -730,10 +768,11 @@ async fn host(mode: HostMode) -> io::Result<()> {
     let ip = local_ip()?;
     let listener = tokio::net::TcpListener::bind((ip, 8787)).await?;
     let host = listener.local_addr()?.to_string();
-    let dir = std::env::home_dir()
-        .ok_or_else(|| io::Error::other("Cannot locate your home directory"))?
-        .join(".home-file-transfer");
-    std::fs::create_dir_all(&dir)?;
+    let dir = data_dir()?;
+    if std::env::var_os("HOMEDROP_DATA_DIR").is_none() {
+        std::fs::create_dir_all(&dir)?;
+    }
+    let _lock = lock_store(&dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -775,6 +814,8 @@ async fn host(mode: HostMode) -> io::Result<()> {
             );
             if io::stdout().is_terminal() {
                 println!("Access code  {code}\nKeep this window open. Press Ctrl+C to stop.");
+            } else if std::env::var_os("HOMEDROP_DATA_DIR").is_some() {
+                println!("Access code stored in HOMEDROP_DATA_DIR/code");
             } else {
                 println!("Access code stored in ~/.home-file-transfer/code");
             }

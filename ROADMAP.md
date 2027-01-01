@@ -66,7 +66,7 @@ Support always-on hosting, automated transfers, photo backup and optional encryp
 
 - [x] Document [headless and Docker deployments](SERVER.md) for Linux servers, Raspberry Pi and NAS devices.
 - [x] Let users choose folders to share automatically. Add incremental photo backup with duplicate detection and date-based organization.
-- [ ] Define key recovery before offering encrypted storage. Support host migration with verified export and restore previews that exclude access credentials.
+- [x] Document [key recovery and encrypted volume setup](MIGRATION.md). Preview and verify encrypted migrations without copying host credentials.
 
 ## Open ideas
 

@@ -563,9 +563,7 @@ fn startup_setting() -> io::Result<Option<(auto_launch::AutoLaunch, bool)>> {
 pub fn run(start: bool) -> io::Result<()> {
     let (sender, events) = mpsc::channel();
     let startup = startup_setting()?;
-    let dir = std::env::home_dir()
-        .ok_or_else(|| io::Error::other("Cannot locate your home directory"))?
-        .join(".home-file-transfer");
+    let dir = crate::data_dir()?;
     let language = dir.join("language");
     let mut app = Desktop {
         tray: None,

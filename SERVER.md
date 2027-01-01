@@ -64,7 +64,7 @@ Keep the two exported variables available for future Compose commands, or set th
 
 If the host cannot bind, check that the configured address belongs to this machine and that port 8787 is free. Without `HOMEDROP_IP`, HomeDrop selects the private IPv4 address on the default route. A VPN can change that choice.
 
-Stop the service before backing up its complete private data directory. Protect the backup like the live host. To rotate access, stop hosting, remove only the `code` file, then restart. Remembered sessions tied to the old code lose access.
+For a new host, follow [the encrypted migration guide](MIGRATION.md) to exclude old credentials. Stop the service before backing up its complete private data directory. Protect the backup like the live host. To rotate access, stop hosting, remove only the `code` file, then restart. Remembered sessions tied to the old code lose access.
 
 Scheduled cleanup is off by default. For optional retention settings, see [the cleanup instructions](README.md#optional-automatic-cleanup). Set variables in `/etc/homedrop.conf` or the Compose service's `environment` section. Scheduled cleanup permanently deletes existing items that exceed the chosen age.
 
